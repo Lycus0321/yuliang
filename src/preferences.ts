@@ -49,6 +49,7 @@ export type AppPreferences = {
 
 const STORAGE_KEY = 'yuliang-preferences-v1';
 let saveQueue: Promise<void> = Promise.resolve();
+const listeners = new Set<(preferences: AppPreferences) => void>();
 
 export const defaultPreferences: AppPreferences = {
   schemaVersion: 1,
@@ -92,14 +93,21 @@ function normalizeDefaultTarePresetId(value: unknown) {
 export function normalizePreferences(value: unknown): AppPreferences {
   if (!value || typeof value !== 'object') return { ...defaultPreferences };
   const raw = value as Partial<AppPreferences>;
+  const tareAliases = new Map<string, string>();
+  const extraAliases = new Map<string, string>();
+  const customTarePresets = normalizePresets(raw.customTarePresets, tareAliases);
+  const customExtraPresets = normalizePresets(raw.customExtraPresets, extraAliases);
+  const tareId = (id: string) => tareAliases.get(id) || id;
+  const extraId = (id: string) => extraAliases.get(id) || id;
   return {
     schemaVersion: 1,
     forceRfidEdit: Boolean(raw.forceRfidEdit),
-    defaultTarePresetId: normalizeDefaultTarePresetId(raw.defaultTarePresetId),
-    defaultExtraPresetId:
+    defaultTarePresetId: tareId(normalizeDefaultTarePresetId(raw.defaultTarePresetId)),
+    defaultExtraPresetId: extraId(
       typeof raw.defaultExtraPresetId === 'string'
         ? raw.defaultExtraPresetId
         : defaultPreferences.defaultExtraPresetId,
+    ),
     customBrands: unique(raw.customBrands),
     customTypes:
       raw.customTypes && typeof raw.customTypes === 'object'
@@ -114,22 +122,30 @@ export function normalizePreferences(value: unknown): AppPreferences {
         ? Object.fromEntries(
             Object.entries(raw.typeTareDefaults)
               .filter(([, value]) => typeof value === 'string')
-              .map(([key, value]) => [key, value as string]),
+              .map(([key, value]) => [key, tareId(value as string)]),
           )
         : {},
-    customTarePresets: normalizePresets(raw.customTarePresets),
-    customExtraPresets: normalizePresets(raw.customExtraPresets),
-    tarePresetOverrides: normalizePresetOverrides(raw.tarePresetOverrides),
-    extraPresetOverrides: normalizePresetOverrides(raw.extraPresetOverrides),
+    customTarePresets,
+    customExtraPresets,
+    tarePresetOverrides: Object.fromEntries(
+      Object.entries(normalizePresetOverrides(raw.tarePresetOverrides)).map(
+        ([id, override]) => [tareId(id), override],
+      ),
+    ),
+    extraPresetOverrides: Object.fromEntries(
+      Object.entries(normalizePresetOverrides(raw.extraPresetOverrides)).map(
+        ([id, override]) => [extraId(id), override],
+      ),
+    ),
     hiddenBrands: unique(raw.hiddenBrands),
     hiddenTypes: unique(raw.hiddenTypes),
     hiddenColors: unique(raw.hiddenColors),
-    hiddenTarePresetIds: unique(raw.hiddenTarePresetIds).filter(
+    hiddenTarePresetIds: unique(unique(raw.hiddenTarePresetIds).map(tareId)).filter(
       (id) =>
         id !== 'generic-200' &&
         !['bambu-160', 'sunlu-200', 'esun-220', 'polymaker-200'].includes(id),
     ),
-    hiddenExtraPresetIds: unique(raw.hiddenExtraPresetIds),
+    hiddenExtraPresetIds: unique(unique(raw.hiddenExtraPresetIds).map(extraId)),
     spoolWeights:
       raw.spoolWeights && typeof raw.spoolWeights === 'object'
         ? Object.fromEntries(
@@ -138,12 +154,12 @@ export function normalizePreferences(value: unknown): AppPreferences {
               .map(([key, value]) => [
                 key,
                 {
-                  tarePresetId: String(
+                  tarePresetId: tareId(String(
                     (value as SpoolWeightPreference).tarePresetId || '',
-                  ),
-                  extraPresetId: String(
+                  )),
+                  extraPresetId: extraId(String(
                     (value as SpoolWeightPreference).extraPresetId || '',
-                  ),
+                  )),
                 },
               ])
               .filter(
@@ -156,7 +172,10 @@ export function normalizePreferences(value: unknown): AppPreferences {
   };
 }
 
-function normalizePresets(value: unknown): LocalPreset[] {
+function normalizePresets(
+  value: unknown,
+  aliases: Map<string, string>,
+): LocalPreset[] {
   if (!Array.isArray(value)) return [];
   const byId = new Map<string, LocalPreset>();
   value
@@ -178,11 +197,20 @@ function normalizePresets(value: unknown): LocalPreset[] {
       (preset) => preset.name && preset.grams >= 0 && preset.grams <= 20000,
     )
     .forEach((preset) => byId.set(preset.id, preset));
-  const identities = new Set<string>();
+  const identities = new Map<string, string>();
   return [...byId.values()].filter((preset) => {
-    const identity = `${preset.name.trim().toLocaleLowerCase()}|${preset.grams}`;
-    if (identities.has(identity)) return false;
-    identities.add(identity);
+    const identity = JSON.stringify([
+      preset.name.trim().toLocaleLowerCase(),
+      preset.grams,
+      preset.brand?.toLocaleLowerCase() || '',
+      preset.type?.toLocaleLowerCase() || '',
+    ]);
+    const canonicalId = identities.get(identity);
+    if (canonicalId) {
+      aliases.set(preset.id, canonicalId);
+      return false;
+    }
+    identities.set(identity, preset.id);
     return true;
   });
 }
@@ -247,7 +275,7 @@ function normalizePresetOverrides(
   );
 }
 
-export async function loadPreferences(): Promise<AppPreferences> {
+async function readStoredPreferences(): Promise<AppPreferences> {
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
     return raw ? normalizePreferences(JSON.parse(raw)) : { ...defaultPreferences };
@@ -256,12 +284,48 @@ export async function loadPreferences(): Promise<AppPreferences> {
   }
 }
 
-export async function savePreferences(preferences: AppPreferences) {
-  const content = JSON.stringify(preferences);
-  saveQueue = saveQueue
-    .catch(() => undefined)
-    .then(() => AsyncStorage.setItem(STORAGE_KEY, content));
+export async function loadPreferences(): Promise<AppPreferences> {
   await saveQueue;
+  return readStoredPreferences();
+}
+
+export function subscribePreferences(listener: (preferences: AppPreferences) => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+export function updatePreferences(update: (current: AppPreferences) => AppPreferences): Promise<AppPreferences> {
+  const operation = saveQueue.then(async () => {
+    const next = normalizePreferences(update(await readStoredPreferences()));
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    listeners.forEach((listener) => listener(next));
+    return next;
+  });
+  saveQueue = operation.then(() => undefined, () => undefined);
+  return operation;
+}
+
+export function savePreferences(preferences: AppPreferences, baseline?: AppPreferences): Promise<AppPreferences> {
+  const next = JSON.parse(JSON.stringify(preferences)) as AppPreferences;
+  const previous = baseline ? JSON.parse(JSON.stringify(baseline)) as AppPreferences : null;
+  return updatePreferences((stored) => {
+    if (!previous) return next;
+    // Apply this screen's edits to the latest stored value, preserving other screens' changes.
+    const merged = { ...stored };
+    for (const key of Object.keys(next) as (keyof AppPreferences)[]) {
+      if (key === 'spoolWeights') {
+        merged.spoolWeights = { ...stored.spoolWeights };
+        for (const id of new Set([...Object.keys(previous.spoolWeights), ...Object.keys(next.spoolWeights)])) {
+          if (JSON.stringify(previous.spoolWeights[id]) === JSON.stringify(next.spoolWeights[id])) continue;
+          if (id in next.spoolWeights) merged.spoolWeights[id] = next.spoolWeights[id];
+          else delete merged.spoolWeights[id];
+        }
+      } else if (JSON.stringify(previous[key]) !== JSON.stringify(next[key])) {
+        Object.assign(merged, { [key]: next[key] });
+      }
+    }
+    return merged;
+  });
 }
 
 export function mergePreferences(

@@ -48,6 +48,17 @@ import { confirmAction } from '../confirm';
 
 type Tab = SpoolEditorTab;
 type Dropdown = 'brand' | 'type' | 'color' | 'tare' | 'extra' | null;
+type EditorDraft = {
+  name: string;
+  note: string;
+  brand: string;
+  type: string;
+  colorName: string;
+  colorHex: string;
+  tareId: string;
+  extraId: string;
+  gross: string;
+};
 
 const spoolTareFallback = { id: 'generic-200', name: '通用空盘', grams: 200 };
 const extraFallback = { id: 'extra-none', name: '无', grams: 0 };
@@ -130,25 +141,22 @@ export function SpoolEditorModal({
   const [actionPending, setActionPending] = useState<'deplete' | 'delete' | null>(null);
   const [pendingAction, setPendingAction] = useState<'deplete' | 'delete' | null>(null);
   const [error, setError] = useState('');
-  const baselineRef = useRef<{
-    name: string;
-    note: string;
-    brand: string;
-    type: string;
-    colorName: string;
-    colorHex: string;
-    tareId: string;
-    extraId: string;
-    gross: string;
-  } | null>(null);
-  const [dirtyTracking, setDirtyTracking] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [baseline, setBaseline] = useState<EditorDraft | null>(null);
+  const openedSpoolId = useRef<number | null>(null);
+  const savedSpool = useRef<Spool | null>(null);
 
   useEffect(() => {
     if (!spool || !visible) {
-      setDirtyTracking(false);
+      openedSpoolId.current = null;
+      savedSpool.current = null;
+      setBaseline(null);
       return;
     }
-    setDirtyTracking(false);
+    // Preference writes and cloud refreshes must not reset an open draft.
+    if (openedSpoolId.current === spool.id) return;
+    openedSpoolId.current = spool.id;
+    savedSpool.current = spool;
     setTab(initialTab);
     setName(spool.displayName || '');
     setNote(spool.note || '');
@@ -199,7 +207,7 @@ export function SpoolEditorModal({
       ),
     );
     setGross(initialGross);
-    baselineRef.current = {
+    setBaseline({
       name: spool.displayName || '',
       note: spool.note || '',
       brand: spool.filamentVendor || 'Bambu Lab',
@@ -209,12 +217,12 @@ export function SpoolEditorModal({
       tareId: savedTare.id,
       extraId: savedExtra.id,
       gross: initialGross,
-    };
-    setDirtyTracking(true);
+    });
     setSaving(false);
     setActionPending(null);
     setPendingAction(null);
     setError('');
+    setNotice('');
   }, [initialTab, spool, visible, preferences]);
 
   useEffect(() => {
@@ -380,37 +388,30 @@ export function SpoolEditorModal({
     }
     return Boolean(name.trim() || brand.trim() || type.trim());
   }, [brand, name, spool, tab, type, weightError]);
-  const dirty = useMemo(() => {
-    const baseline = baselineRef.current;
-    if (!baseline || !dirtyTracking) return false;
-    const isDirty = (
+  const basicDirty = Boolean(
+    baseline && (
       name !== baseline.name ||
       note !== baseline.note ||
       brand !== baseline.brand ||
       type !== baseline.type ||
       colorName !== baseline.colorName ||
-      colorHex !== baseline.colorHex ||
+      colorHex !== baseline.colorHex
+    ),
+  );
+  const weightDirty = Boolean(
+    baseline && (
       tareId !== baseline.tareId ||
       extraId !== baseline.extraId ||
       gross !== baseline.gross
-    );
-    return isDirty;
-  }, [
-    brand,
-    colorHex,
-    colorName,
-    dirtyTracking,
-    extraId,
-    gross,
-    name,
-    note,
-    type,
-    tareId,
-  ]);
+    ),
+  );
+  const dirty = basicDirty || weightDirty;
+  const userNote = removeIdentityPrefix(note);
 
   if (!spool) return null;
 
   const requestClose = async () => {
+    if (saving || actionPending) return;
     if (dirty) {
       const confirmed = await confirmAction({
         title: '放弃未保存的修改？',
@@ -433,9 +434,11 @@ export function SpoolEditorModal({
   };
 
   const changeTab = (next: Tab) => {
+    if (saving || actionPending) return;
     if (next === 'weight' && spool) {
-      const originalBrand = spool.filamentVendor || '';
-      const originalType = spool.filamentName || spool.filamentType || '';
+      const original = savedSpool.current || spool;
+      const originalBrand = original.filamentVendor || 'Bambu Lab';
+      const originalType = original.filamentName || original.filamentType || 'PLA Basic';
       if (brand !== originalBrand || type !== originalType) {
         const matched = findTarePresetForFilament(preferences, brand, type);
         const fallback =
@@ -450,52 +453,80 @@ export function SpoolEditorModal({
   };
 
   const saveBasic = async () => {
+    if (saving || actionPending) return;
     setSaving(true);
     setError('');
+    setNotice('');
     try {
-      const originalVendor = spool.filamentVendor || '';
-      const originalType = spool.filamentName || spool.filamentType || '';
-      const originalColor = normalizeColor(spool.color || '#808080');
-      const identityChanged =
-        brand !== originalVendor ||
-        type !== originalType ||
-        colorHex.toUpperCase() !== originalColor.toUpperCase();
-      const nameEdited = name.trim() !== (spool.displayName || '').trim();
+      const original = savedSpool.current || spool;
+      const originalVendor = original.filamentVendor || 'Bambu Lab';
+      const originalType = original.filamentName || original.filamentType || 'PLA Basic';
+      const originalColor = normalizeColor(original.color || '#808080');
+      const brandChanged = brand !== originalVendor;
+      const typeChanged = type !== originalType;
+      const colorChanged = colorHex.toUpperCase() !== originalColor.toUpperCase();
+      const identityChanged = brandChanged || typeChanged || colorChanged;
+      const nameEdited = name.trim() !== (original.displayName || '').trim();
       let nextName = name.trim();
-      let nextNote = note.trim().slice(0, 50);
+      const trimmedNote = note.trim();
+      const nextUserNote = removeIdentityPrefix(trimmedNote).slice(0, 50);
+      let identity = trimmedNote.match(/^品牌:.*? 类型:.*? 色:#[0-9A-F]{6}/)?.[0] || '';
 
       if (identityChanged) {
         if (!nameEdited) {
-          nextName = [brand, type, spool.displayName ? `· ${spool.displayName}` : '']
+          nextName = [brand, type, original.displayName ? `· ${original.displayName}` : '']
             .filter(Boolean)
             .join(' ')
             .slice(0, 50);
         }
-        const identity = [
+        identity = [
           brand ? `品牌:${brand}` : '',
           type ? `类型:${type}` : '',
           colorHex ? `色:${colorHex}` : '',
         ]
           .filter(Boolean)
           .join(' ');
-        const userNote = removeIdentityPrefix(nextNote).slice(0, 50);
-        nextNote = `${identity}${userNote ? ` | ${userNote}` : ''}`;
       }
+      const nextNote = identity
+        ? `${identity}${nextUserNote ? ` | ${nextUserNote}` : ''}`
+        : nextUserNote;
 
       const update: SpoolUpdate = {
         displayName: nextName,
         note: nextNote,
       };
       if (!rfid || forceRfidEdit) {
-        const material = type.replace(/^PolyLite\s+/i, '').split(' ')[0];
-        update.filamentVendor = brand;
-        update.filamentName = type;
-        update.filamentType = material;
-        update.color = colorHex;
-        update.colors = [colorHex];
+        if (brandChanged) update.filamentVendor = brand;
+        if (brandChanged || typeChanged) {
+          const entry = [...presets, ...catalog].find(
+            (item) => item.vendor === brand && item.name === type,
+          );
+          const material = entry?.material ||
+            type.match(/\b(?:PLA|PETG|ABS|ASA|TPU|PC|PA|PVA|HIPS|PCTG|PET)(?:-(?:CF|GF))?\b/i)?.[0].toUpperCase() ||
+            original.filamentType;
+          update.filamentName = type;
+          if (material) update.filamentType = material;
+          if (entry?.filamentId) update.filamentId = entry.filamentId;
+        }
+        if (colorChanged) {
+          update.color = colorHex;
+          update.colors = [colorHex];
+        }
       }
-      await onSaveBasic(spool, update);
-      onClose();
+      await onSaveBasic(original, update);
+      savedSpool.current = { ...original, ...update };
+      setName(nextName);
+      setNote(nextNote);
+      setBaseline((current) => current && {
+        ...current, name: nextName, note: nextNote, brand, type, colorName, colorHex,
+      });
+      if (weightDirty) {
+        setTab('weight');
+        setDropdown(null);
+        setNotice('基本信息已保存，请继续保存重量。');
+      } else {
+        onClose();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存失败，请稍后重试。');
     } finally {
@@ -504,16 +535,27 @@ export function SpoolEditorModal({
   };
 
   const saveWeight = async () => {
+    if (saving || actionPending) return;
     if (!canSave) {
       setError(weightError);
       return;
     }
     setSaving(true);
     setError('');
+    setNotice('');
     try {
-      await onSaveWeight(spool, net, tare.grams + extra.grams);
+      const original = savedSpool.current || spool;
+      await onSaveWeight(original, net, tare.grams + extra.grams);
+      savedSpool.current = { ...original, netWeight: net };
+      setBaseline((current) => current && { ...current, tareId, extraId, gross });
       onWeightMemoryChange(spool.id, tare.id, extra.id);
-      onClose();
+      if (basicDirty) {
+        setTab('basic');
+        setDropdown(null);
+        setNotice('重量已保存，请继续保存基本信息。');
+      } else {
+        onClose();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存失败，请稍后重试。');
     } finally {
@@ -522,12 +564,13 @@ export function SpoolEditorModal({
   };
 
   const runLifecycleAction = async () => {
-    if (!pendingAction) return;
+    if (!pendingAction || saving || actionPending) return;
     setActionPending(pendingAction);
     setError('');
     try {
-      if (pendingAction === 'deplete') await onDeplete(spool);
-      else await onDelete(spool);
+      const original = savedSpool.current || spool;
+      if (pendingAction === 'deplete') await onDeplete(original);
+      else await onDelete(original);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : '操作失败，请稍后重试。');
@@ -545,14 +588,19 @@ export function SpoolEditorModal({
     >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.overlay}
+        style={[
+          styles.overlay,
+          {
+            paddingTop: Math.max(16, insets.top),
+            paddingBottom: Math.max(16, insets.bottom),
+          },
+        ]}
       >
         <Pressable onPress={requestClose} style={styles.backdrop} />
         <View
           style={[
             styles.dialog,
             desktop ? styles.dialogDesktop : styles.dialogMobile,
-            !desktop && { marginBottom: Math.max(0, insets.bottom) },
           ]}
         >
           <View style={styles.header}>
@@ -580,6 +628,7 @@ export function SpoolEditorModal({
               </View>
               <Pressable
                 accessibilityLabel="关闭"
+                accessibilityRole="button"
                 hitSlop={6}
                 onPress={requestClose}
                 style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
@@ -591,6 +640,8 @@ export function SpoolEditorModal({
 
           <View style={styles.tabs}>
             <Pressable
+              accessibilityRole="button"
+              aria-selected={tab === 'basic'}
               onPress={() => changeTab('basic')}
               style={[styles.tab, tab === 'basic' && styles.tabActive]}
             >
@@ -604,6 +655,8 @@ export function SpoolEditorModal({
               </Text>
             </Pressable>
             <Pressable
+              accessibilityRole="button"
+              aria-selected={tab === 'weight'}
               onPress={() => changeTab('weight')}
               style={[styles.tab, tab === 'weight' && styles.tabActive]}
             >
@@ -622,6 +675,7 @@ export function SpoolEditorModal({
             contentContainerStyle={styles.body}
             keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
+            pointerEvents={saving || actionPending ? 'none' : 'auto'}
             showsVerticalScrollIndicator={false}
             style={styles.bodyScroll}
           >
@@ -635,6 +689,7 @@ export function SpoolEditorModal({
                 <Field label="名称">
                   <TextInput
                     accessibilityLabel="耗材名称"
+                    editable={!saving && !actionPending}
                     onChangeText={setName}
                     placeholder="例如 PLA Basic 黑色"
                     placeholderTextColor={colors.muted}
@@ -778,6 +833,9 @@ export function SpoolEditorModal({
                       <View style={styles.colorGrid}>
                         {colorList.map((color) => (
                           <Pressable
+                            accessibilityLabel={`${color.name}，${color.hex}`}
+                            accessibilityRole="button"
+                            aria-selected={color.hex.toUpperCase() === colorHex.toUpperCase()}
                             key={color.hex}
                             onPress={() => {
                               setColorHex(color.hex);
@@ -804,10 +862,11 @@ export function SpoolEditorModal({
                   ) : null}
                 </View>
 
-                <Field label={`备注（${note.length}/50）`}>
+                <Field label={`备注（${userNote.length}/50）`}>
                   <TextInput
                     accessibilityLabel="耗材备注"
-                    maxLength={50}
+                    editable={!saving && !actionPending}
+                    maxLength={note.length - userNote.length + 50}
                     multiline
                     onChangeText={setNote}
                     placeholder="添加这盘耗材的备注"
@@ -841,7 +900,7 @@ export function SpoolEditorModal({
                     ) : null}
                   </View>
                   <View style={styles.heroValueRow}>
-                    <Text style={styles.heroValue}>{Math.round(spool.netWeight || 0)}</Text>
+                    <Text style={styles.heroValue}>{Math.round(savedSpool.current?.netWeight || 0)}</Text>
                     <Text style={styles.heroUnit}>g / {Math.round(spool.totalNetWeight || 1000)} g</Text>
                   </View>
                 </View>
@@ -849,6 +908,7 @@ export function SpoolEditorModal({
                 <Field label="整盘总重">
                   <TextInput
                     accessibilityLabel="整盘总重，单位克"
+                    editable={!saving && !actionPending}
                     keyboardType="number-pad"
                     maxLength={5}
                     onChangeText={(value) => {
@@ -1019,6 +1079,9 @@ export function SpoolEditorModal({
 
           </ScrollView>
 
+          {notice ? (
+            <Text accessibilityLiveRegion="polite" style={styles.info}>{notice}</Text>
+          ) : null}
           {error ? (
             <View accessibilityLiveRegion="polite" style={styles.requestError}>
               <CircleAlert color={colors.danger} size={17} strokeWidth={1.8} />
@@ -1031,7 +1094,10 @@ export function SpoolEditorModal({
               {tab === 'basic' ? '名称和备注始终同时写入' : '保存后立即同步云端'}
             </Text>
             <Pressable
-              disabled={!canSave || saving}
+              accessibilityLabel={tab === 'basic' ? '保存信息' : '保存重量'}
+              accessibilityRole="button"
+              aria-busy={saving}
+              disabled={!canSave || saving || Boolean(actionPending)}
               onPress={tab === 'basic' ? saveBasic : saveWeight}
               style={({ pressed }) => [
                 styles.saveButton,
@@ -1157,6 +1223,9 @@ function SelectTrigger({
 }) {
   return (
     <Pressable
+      accessibilityLabel={`${label}：${value}，${meta}`}
+      accessibilityRole="button"
+      aria-expanded={open}
       onPress={onPress}
       style={[styles.selectTrigger, open && styles.selectTriggerOpen]}
     >
@@ -1192,6 +1261,9 @@ function SelectOption({
 }) {
   return (
     <Pressable
+      accessibilityLabel={meta ? `${label}，${meta}` : label}
+      accessibilityRole="button"
+      aria-selected={selected}
       onPress={onPress}
       style={[styles.selectOption, selected && styles.selectOptionActive]}
     >
@@ -1206,7 +1278,7 @@ function SelectOption({
 
 function MoreButton({ onPress }: { onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [styles.moreButton, pressed && styles.pressed]}>
+    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.moreButton, pressed && styles.pressed]}>
       <Text style={styles.moreText}>加载更多</Text>
     </Pressable>
   );
@@ -1275,6 +1347,8 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     borderWidth: 1,
     flexDirection: 'column',
+    flexShrink: 1,
+    maxHeight: '100%',
     overflow: 'hidden',
     ...shadow,
   },

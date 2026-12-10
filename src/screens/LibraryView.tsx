@@ -25,7 +25,7 @@ import {
 } from 'react-native';
 import { SpoolCard } from '../components/SpoolCard';
 import { colors, radii, type } from '../theme';
-import type { Spool, SpoolEditorTab } from '../types';
+import type { Spool, SpoolEditorTab, SyncStatus } from '../types';
 
 export type Filter = 'all' | 'loaded' | 'low' | 'depleted';
 export type SortMode = 'default' | 'weightAsc' | 'weightDesc' | 'name';
@@ -76,6 +76,7 @@ type Props = {
   loading: boolean;
   refreshing: boolean;
   error: string;
+  syncStatus: SyncStatus;
   onRefresh: () => void;
   onOpenSpool: (spool: Spool, tab?: SpoolEditorTab) => void;
   onStateChange: (state: LibraryViewState) => void;
@@ -87,6 +88,7 @@ export function LibraryView({
   loading,
   refreshing,
   error,
+  syncStatus,
   onRefresh,
   onOpenSpool,
   onStateChange,
@@ -97,6 +99,7 @@ export function LibraryView({
   const compact = contentWidth < 680;
   const { collapsedGroups, filter, material, query, sort, viewMode } = state;
   const [sortOpen, setSortOpen] = useState(false);
+  const syncing = loading || refreshing;
   const updateState = (patch: Partial<LibraryViewState>) => {
     onStateChange({ ...state, ...patch });
   };
@@ -185,6 +188,7 @@ export function LibraryView({
       refreshControl={
         <RefreshControl
           colors={[colors.primary]}
+          enabled={!syncing}
           onRefresh={onRefresh}
           refreshing={refreshing}
           tintColor={colors.primary}
@@ -217,25 +221,42 @@ export function LibraryView({
             ) : null}
             <Pressable
               accessibilityLabel="刷新耗材库"
+              accessibilityRole="button"
+              aria-busy={syncing}
+              disabled={syncing}
               onPress={onRefresh}
-              style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.iconButton, syncing && styles.disabled, pressed && styles.pressed]}
             >
               <RefreshCw color={colors.ink} size={18} strokeWidth={1.7} />
             </Pressable>
             <Pressable
-              disabled={loading}
+              accessibilityLabel="同步云端"
+              accessibilityRole="button"
+              aria-busy={syncing}
+              disabled={syncing}
               onPress={onRefresh}
               style={({ pressed }) => [
                 styles.syncButton,
                 pressed && styles.syncButtonPressed,
-                loading && styles.disabled,
+                syncing && styles.disabled,
               ]}
             >
-              <RefreshCw color={colors.white} size={18} strokeWidth={1.8} />
-              <Text style={styles.syncText}>同步云端</Text>
+              {syncing ? (
+                <ActivityIndicator color={colors.white} size="small" />
+              ) : (
+                <RefreshCw color={colors.white} size={18} strokeWidth={1.8} />
+              )}
+              <Text style={styles.syncText}>{syncing ? '同步中…' : '同步云端'}</Text>
             </Pressable>
           </View>
         </View>
+
+        <Text accessibilityLiveRegion="polite" style={[
+          styles.syncStatus,
+          syncStatus.state === 'error' && styles.syncStatusError,
+        ]}>
+          {syncStatus.label}
+        </Text>
 
         {compact ? (
           <View style={[styles.search, styles.searchMobile]}>
@@ -258,7 +279,7 @@ export function LibraryView({
           <View accessibilityLiveRegion="polite" style={styles.errorBanner}>
             <AlertTriangle color={colors.danger} size={17} />
             <Text style={styles.errorText}>{error}</Text>
-            <Pressable onPress={onRefresh}>
+            <Pressable accessibilityRole="button" disabled={syncing} onPress={onRefresh}>
               <Text style={styles.retry}>重试</Text>
             </Pressable>
           </View>
@@ -574,6 +595,13 @@ function FilterChip({
 }
 
 const styles = StyleSheet.create({
+  syncStatus: {
+    color: colors.muted,
+    fontFamily: 'Inter_400Regular',
+    fontSize: 12,
+    marginTop: 6,
+  },
+  syncStatusError: { color: colors.danger },
   scroll: {
     paddingBottom: 40,
   },

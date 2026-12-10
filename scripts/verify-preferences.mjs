@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
+import ts from 'typescript';
+
+// The preference rules are platform independent; replace only native storage.
+const source = await readFile(new URL('../src/preferences.ts', import.meta.url), 'utf8');
+const compiled = ts.transpileModule(source, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const module = { exports: {} };
+const memory = new Map();
+let beforeWrite = async () => {};
+vm.runInNewContext(compiled, {
+  module,
+  exports: module.exports,
+  require: (name) => {
+    assert.equal(name, '@react-native-async-storage/async-storage');
+    return {
+      getItem: async (key) => memory.get(key) ?? null,
+      setItem: async (key, value) => { await beforeWrite(); memory.set(key, value); },
+    };
+  },
+});
+const { normalizePreferences, mergePreferences, loadPreferences, savePreferences, updatePreferences, subscribePreferences } = module.exports;
+const plain = (value) => JSON.parse(JSON.stringify(value));
+const tare = { id: 'tare-a', name: '纸盘', grams: 250 };
+const extra = { id: 'extra-a', name: '配重', grams: 30 };
+const duplicateTare = { ...tare, id: 'tare-b' };
+const duplicateExtra = { ...extra, id: 'extra-b' };
+
+const incoming = {
+  customTarePresets: [duplicateTare],
+  customExtraPresets: [duplicateExtra],
+  defaultTarePresetId: 'tare-b',
+  defaultExtraPresetId: 'extra-b',
+  typeTareDefaults: { 'SUNLU/PLA+': 'tare-b' },
+  spoolWeights: { 101: { tarePresetId: 'tare-b', extraPresetId: 'extra-b' } },
+};
+const current = normalizePreferences({
+  customTarePresets: [tare],
+  customExtraPresets: [extra],
+});
+const merged = plain(mergePreferences(current, incoming));
+assert.equal(merged.customTarePresets.length, 1);
+assert.equal(merged.customExtraPresets.length, 1);
+assert.equal(merged.defaultTarePresetId, 'tare-a');
+assert.equal(merged.defaultExtraPresetId, 'extra-a');
+assert.equal(merged.typeTareDefaults['SUNLU/PLA+'], 'tare-a');
+assert.deepEqual(merged.spoolWeights['101'], {
+  tarePresetId: 'tare-a', extraPresetId: 'extra-a',
+});
+assert.equal(merged.customTarePresets.find((item) => item.id === merged.defaultTarePresetId).grams, 250);
+
+const normalized = plain(normalizePreferences({
+  ...incoming,
+  customTarePresets: [tare, duplicateTare],
+  customExtraPresets: [extra, duplicateExtra],
+  hiddenTarePresetIds: ['tare-b'],
+  hiddenExtraPresetIds: ['extra-b'],
+  tarePresetOverrides: { 'tare-b': { name: '纸盘覆盖', grams: 260 } },
+  extraPresetOverrides: { 'extra-b': { name: '配重覆盖', grams: 35 } },
+}));
+assert.equal(normalized.defaultTarePresetId, 'tare-a');
+assert.equal(normalized.typeTareDefaults['SUNLU/PLA+'], 'tare-a');
+assert.deepEqual(normalized.spoolWeights['101'], merged.spoolWeights['101']);
+assert.deepEqual(normalized.hiddenTarePresetIds, ['tare-a']);
+assert.deepEqual(normalized.hiddenExtraPresetIds, ['extra-a']);
+assert.deepEqual(Object.keys(normalized.tarePresetOverrides), ['tare-a']);
+assert.deepEqual(Object.keys(normalized.extraPresetOverrides), ['extra-a']);
+assert.deepEqual(plain(normalizePreferences(normalized)), normalized);
+
+const associations = normalizePreferences({
+  customTarePresets: [{ ...tare, brand: 'SUNLU' }, { ...duplicateTare, brand: 'Polymaker' }],
+});
+assert.equal(associations.customTarePresets.length, 2);
+
+const partial = mergePreferences(normalizePreferences({ ...incoming, forceRfidEdit: true }), {
+  customBrands: ['仅导入品牌'],
+});
+assert.equal(partial.defaultTarePresetId, 'tare-b');
+assert.equal(partial.defaultExtraPresetId, 'extra-b');
+assert.equal(partial.forceRfidEdit, true);
+console.log('PREFERENCES_REFERENCES: PASS');
+
+const baseline = await loadPreferences();
+let mainPagePreferences = baseline;
+const unsubscribe = subscribePreferences((next) => { mainPagePreferences = next; });
+const weightMemory = { tarePresetId: 'generic-200', extraPresetId: 'extra-20' };
+// Queue both operations before either completes, as when returning to an already mounted main page.
+await Promise.all([
+  updatePreferences((latest) => ({ ...latest, spoolWeights: { ...latest.spoolWeights, '101': weightMemory } })),
+  savePreferences({ ...baseline, forceRfidEdit: true }, baseline),
+]);
+assert.deepEqual(plain((await loadPreferences()).spoolWeights['101']), weightMemory);
+assert.equal(mainPagePreferences.forceRfidEdit, true);
+assert.deepEqual(plain(mainPagePreferences.spoolWeights['101']), weightMemory);
+
+const stale = await loadPreferences();
+await Promise.all(['102', '103'].map((id) => savePreferences({
+  ...stale, spoolWeights: { ...stale.spoolWeights, [id]: weightMemory },
+}, stale)));
+assert.deepEqual(Object.keys((await loadPreferences()).spoolWeights).sort(), ['101', '102', '103']);
+// Deleting one remembered spool must preserve another screen's concurrent addition.
+const beforeDelete = await loadPreferences();
+const afterDelete = { ...beforeDelete, spoolWeights: { ...beforeDelete.spoolWeights } };
+delete afterDelete.spoolWeights['101'];
+await updatePreferences((latest) => ({ ...latest, spoolWeights: { ...latest.spoolWeights, '104': weightMemory } }));
+await savePreferences(afterDelete, beforeDelete);
+assert.deepEqual(Object.keys((await loadPreferences()).spoolWeights).sort(), ['102', '103', '104']);
+
+let releaseWrite;
+let notifyWrite;
+const waitingWrite = new Promise((resolve) => { releaseWrite = resolve; });
+const enteredWrite = new Promise((resolve) => { notifyWrite = resolve; });
+beforeWrite = async () => { notifyWrite(); await waitingWrite; };
+const writing = updatePreferences((latest) => ({ ...latest, defaultExtraPresetId: 'extra-20' }));
+await enteredWrite;
+let readFinished = false;
+const reading = loadPreferences().then((value) => { readFinished = true; return value; });
+await Promise.resolve();
+assert.equal(readFinished, false);
+releaseWrite();
+await writing;
+assert.equal((await reading).defaultExtraPresetId, 'extra-20');
+beforeWrite = async () => { throw new Error('storage unavailable'); };
+await assert.rejects(updatePreferences((latest) => ({ ...latest, defaultExtraPresetId: 'extra-none' })), /storage unavailable/);
+beforeWrite = async () => {};
+unsubscribe();
+const lastNotified = mainPagePreferences;
+// Explicit replacement still clears remembered spools; a failed write must not block later saves.
+await savePreferences(baseline);
+assert.deepEqual(plain((await loadPreferences()).spoolWeights), {});
+assert.equal(mainPagePreferences, lastNotified);
+console.log('PREFERENCES_CONCURRENT_SAVES: PASS');

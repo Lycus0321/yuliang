@@ -1,13 +1,15 @@
 import {
   Box,
   CloudCheck,
+  CloudOff,
   Layers3,
   LayoutGrid,
   LogOut,
+  RefreshCw,
   SlidersHorizontal,
 } from 'lucide-react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import type { Session } from '../types';
+import type { Session, SyncStatus } from '../types';
 import { colors, radii } from '../theme';
 import { GlassPanel } from './GlassPanel';
 
@@ -17,6 +19,7 @@ type Props = {
   view: AppView;
   desktop: boolean;
   session: Session;
+  syncStatus: SyncStatus;
   onChangeView: (view: AppView) => void;
   onLogout: () => void;
 };
@@ -27,7 +30,7 @@ const items = [
   { id: 'settings' as const, label: '偏好设置', icon: SlidersHorizontal },
 ];
 
-export function AppNav({ view, desktop, session, onChangeView, onLogout }: Props) {
+export function AppNav({ view, desktop, session, syncStatus, onChangeView, onLogout }: Props) {
   return (
     <GlassPanel style={desktop ? styles.desktopShell : styles.mobileShell}>
       <View style={[styles.inner, desktop ? styles.desktopInner : styles.mobileInner]}>
@@ -48,6 +51,7 @@ export function AppNav({ view, desktop, session, onChangeView, onLogout }: Props
               <Pressable
                 accessibilityLabel={item.label}
                 accessibilityRole="button"
+                aria-selected={active}
                 key={item.id}
                 onPress={() => onChangeView(item.id)}
                 style={({ pressed }) => [
@@ -79,13 +83,19 @@ export function AppNav({ view, desktop, session, onChangeView, onLogout }: Props
 
         {desktop ? (
           <View style={styles.account}>
-            <CloudCheck color={colors.primary} size={17} strokeWidth={1.7} />
+            {syncStatus.state === 'error' ? (
+              <CloudOff color={colors.danger} size={17} strokeWidth={1.7} />
+            ) : syncStatus.state === 'syncing' ? (
+              <RefreshCw color={colors.primary} size={17} strokeWidth={1.7} />
+            ) : (
+              <CloudCheck color={colors.primary} size={17} strokeWidth={1.7} />
+            )}
             <View style={styles.accountCopy}>
               <Text style={styles.accountTitle}>
                 {session.demo ? '演示模式' : 'Bambu 账号'}
               </Text>
-              <Text style={styles.accountMeta}>
-                {session.demo ? '本地数据' : '云端已连接'}
+              <Text accessibilityLiveRegion="polite" style={styles.accountMeta}>
+                {syncStatus.label}
               </Text>
             </View>
             <Pressable

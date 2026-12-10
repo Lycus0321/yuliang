@@ -95,6 +95,27 @@
 - 开启后直接覆盖品牌、型号、颜色和颜色数组。
 - 可能与 Bambu Studio、Bambu Handy 或实体标签中的 RFID 数据冲突。
 
+### Android 桌面小组件
+
+- 在桌面的小组件列表中选择“余量 · AMS 耗材”的 4×3、4×2 或 4×1 入口，也可长按调整大小。
+- 首次添加会立即显示可点击的同步入口；打开余量同步后显示耗材数据。
+- 固定显示 1–4 号槽位、料盘颜色、剩余克重与低余量提示，支持系统深浅外观。
+- 点按打印机名称切换打印机或 AMS；每个组件独立记忆选择。
+- 点按料盘进入“快速改重”，复用应用中的皮重及附加重量预设，保存后同步组件。
+- 支持手动刷新和系统定时刷新（30 分钟，实际时间由系统调度）；离线保留上次数据。
+- 登录过期时提示重新登录，退出账号后清除组件中的料盘数据。
+- 小组件需要重新构建并安装原生 APK；Expo Go 和仅更新 JavaScript 无法新增桌面组件。
+
+专项检查：
+
+```bash
+node scripts/verify-widget.mjs
+# 构建 release APK 后检查实际打包的 Android 同步与绘制实现
+node scripts/verify-android-widget-bundle.mjs
+# 先启动 npm run web，再指定开发服务器地址
+APP_URL=http://localhost:8081 node scripts/verify-widget-ui.mjs
+```
+
 ### PWA 与移动端
 
 - PWA 支持安装、独立窗口和自动更新。

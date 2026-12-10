@@ -82,10 +82,10 @@ export function CatalogView({ catalog, presets, preferences, onChange }: Props) 
         </View>
 
         <View style={[styles.stats, compact && styles.statsCompact]}>
-          <Metric icon={<Layers3 color={colors.primary} size={18} />} label="品牌" value={stats.brands} />
-          <Metric icon={<Ruler color={colors.primary} size={18} />} label="型号" value={stats.types} />
-          <Metric icon={<Palette color={colors.primary} size={18} />} label="自定义颜色" value={stats.colors} />
-          <Metric icon={<Weight color={colors.primary} size={18} />} label="型号默认皮重" value={stats.tareDefaults} />
+          <Metric compact={compact} icon={<Layers3 color={colors.primary} size={18} />} label="品牌" value={stats.brands} />
+          <Metric compact={compact} icon={<Ruler color={colors.primary} size={18} />} label="型号" value={stats.types} />
+          <Metric compact={compact} icon={<Palette color={colors.primary} size={18} />} label="自定义颜色" value={stats.colors} />
+          <Metric compact={compact} icon={<Weight color={colors.primary} size={18} />} label="型号默认皮重" value={stats.tareDefaults} />
         </View>
 
         <View style={styles.notice}>
@@ -107,18 +107,20 @@ export function CatalogView({ catalog, presets, preferences, onChange }: Props) 
 }
 
 function Metric({
+  compact,
   icon,
   label,
   value,
 }: {
+  compact: boolean;
   icon: React.ReactNode;
   label: string;
   value: number;
 }) {
   return (
-    <View style={styles.metric}>
-      <View style={styles.metricIcon}>{icon}</View>
-      <View>
+    <View style={[styles.metric, compact && styles.metricCompact]}>
+      {!compact ? <View style={styles.metricIcon}>{icon}</View> : null}
+      <View style={styles.metricCopy}>
         <Text style={styles.metricValue}>{value}</Text>
         <Text style={styles.metricLabel}>{label}</Text>
       </View>
@@ -192,6 +194,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     width: 36,
   },
+  metricCompact: {
+    flexBasis: '48%',
+    minWidth: 0,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  metricCopy: { flexShrink: 1, minWidth: 0 },
   metricValue: {
     color: colors.ink,
     fontFamily: 'Inter_600SemiBold',

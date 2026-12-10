@@ -3,5 +3,5 @@
   "compilerOptions": {
     "strict": true
   },
-  "exclude": ["node_modules", "dist", "dist-web", "scripts", "worker"]
+  "exclude": ["node_modules", "dist", "dist-*", "android", "ios", "scripts", "worker"]
 }

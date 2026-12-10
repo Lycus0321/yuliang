@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f5f7">
+  <title>余量 · Android 小组件设计稿</title>
+  <link rel="stylesheet" href="./assets/phosphor.css">
+  <link rel="stylesheet" href="./android-widget.css">
+</head>
+<body>
+  <header class="page-header">
+    <a class="brand" href="./index.html"><span class="brand-icon"><i class="ph ph-scales" aria-hidden="true"></i></span>余量<span class="header-divider"></span><span class="header-description">Android 桌面小组件</span></a>
+    <span class="prototype-label">交互设计稿 · 演示数据</span>
+  </header>
+  <main>
+    <div class="intro">
+      <div><h1>桌面点一下，余量改好了。</h1><p>按 AMS 槽位找到耗材，直接进入对应料盘的重量编辑。</p></div>
+      <button class="text-button" id="reset"><i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i>重置演示</button>
+    </div>
+    <div class="toolbar">
+      <div class="toolbar-group"><span class="toolbar-label">组件尺寸</span><div class="segmented" aria-label="组件尺寸"><button data-size="compact" aria-pressed="false">4 × 2</button><button data-size="expanded" aria-pressed="true">4 × 3</button></div></div>
+      <div class="toolbar-group"><span class="toolbar-label">外观</span><div class="segmented" aria-label="外观"><button data-theme="light" aria-pressed="true"><i class="ph ph-sun" aria-hidden="true"></i>浅色</button><button data-theme="dark" aria-pressed="false"><i class="ph ph-moon" aria-hidden="true"></i>深色</button></div></div>
+      <label class="state-control">预览状态<select id="preview-state"><option value="normal">已连接</option><option value="offline">网络断开</option><option value="empty">暂无已装载耗材</option><option value="expired">登录已过期</option></select><i class="ph ph-caret-down" aria-hidden="true"></i></label>
+    </div>
+    <nav class="mobile-tabs" aria-label="预览画面"><button data-preview="home" aria-pressed="true">桌面小组件</button><button data-preview="editor" aria-pressed="false">快速改重</button></nav>
+    <div class="previews" data-mobile-preview="home">
+      <section class="preview-column home-column">
+        <div class="preview-caption"><h2>桌面小组件</h2><span>点击槽位试试</span></div>
+        <div class="phone home-phone" id="home-phone">
+          <div class="wallpaper" aria-hidden="true"><div></div><div></div><div></div></div>
+          <div class="statusbar"><span>09:41</span><div aria-hidden="true"><i class="ph ph-cell-signal-full"></i><i class="ph ph-wifi-high"></i><i class="ph ph-battery-full"></i></div></div>
+          <div class="home-clock"><div>09<span>:</span>41</div><p>12 月 9 日　星期三</p></div>
+          <section class="widget expanded" id="widget" aria-label="余量 AMS 耗材小组件">
+            <header class="widget-header"><div class="widget-brand"><i class="ph ph-scales" aria-hidden="true"></i><strong>余量</strong></div><button id="refresh" class="icon-button" aria-label="刷新耗材"><i class="ph ph-arrow-clockwise" aria-hidden="true"></i></button></header>
+            <div class="device-row"><label class="device-select"><select id="device" aria-label="选择打印机"><option value="x1">X1 Carbon · AMS 1</option><option value="p1">P1S · AMS 1</option></select><i class="ph ph-caret-down" aria-hidden="true"></i></label><span id="loaded-count">2 盘已装载</span></div>
+            <div class="slots" id="slots"></div>
+            <div class="widget-message" id="widget-message" hidden></div>
+            <footer class="widget-footer"><span id="sync-status"><span class="status-dot"></span>刚刚更新</span><span class="widget-hint">点按料盘改重量<i class="ph ph-arrow-up-right" aria-hidden="true"></i></span></footer>
+          </section>
+          <div class="home-apps" aria-hidden="true"><div><span class="app-icon yuliang"><i class="ph ph-scales"></i></span><span>余量</span></div><div><span class="app-icon handy"><i class="ph ph-cube"></i></span><span>Bambu Handy</span></div><div><span class="app-icon gallery"><i class="ph ph-images"></i></span><span>相册</span></div><div><span class="app-icon settings"><i class="ph ph-gear-six"></i></span><span>设置</span></div></div>
+          <div class="home-pages" aria-hidden="true"><span></span><span></span><span></span></div>
+          <div class="home-dock" aria-hidden="true"><span><i class="ph ph-phone"></i></span><span><i class="ph ph-chat-circle-dots"></i></span><span><i class="ph ph-globe-hemisphere-west"></i></span><span><i class="ph ph-camera"></i></span></div>
+          <div class="gesture-bar" aria-hidden="true"></div>
+          <div class="phone-toast" id="home-toast" role="status" hidden></div>
+        </div>
+        <p class="preview-note">固定槽位顺序，颜色与克重直接对应料盘。</p>
+      </section>
+      <div class="flow-arrow" aria-hidden="true"><i class="ph ph-arrow-right"></i></div>
+      <section class="preview-column editor-column">
+        <div class="preview-caption"><h2>快速改重</h2><span>独立快捷编辑页</span></div>
+        <div class="phone editor-phone" id="editor-phone">
+          <div class="statusbar"><span>09:41</span><div aria-hidden="true"><i class="ph ph-cell-signal-full"></i><i class="ph ph-wifi-high"></i><i class="ph ph-battery-full"></i></div></div>
+          <header class="editor-nav"><button class="icon-button" id="back" aria-label="返回桌面"><i class="ph ph-arrow-left" aria-hidden="true"></i></button><strong>快速改重</strong><span>余量</span></header>
+          <div class="editor-content" id="editor-content">
+            <div class="spool-identity"><span class="mini-spool" id="editor-spool" aria-hidden="true"></span><div><p id="editor-location">X1 Carbon · AMS 1 · 1 号位</p><h3 id="editor-name">曜石黑</h3><span id="editor-material">Bambu Lab · PLA Basic</span></div></div>
+            <div class="weight-entry"><label for="weight">整盘总重</label><div class="weight-input-wrap"><input id="weight" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" value="1012" aria-describedby="weight-help weight-error"><span>g</span></div><p id="weight-help">当前余量 812 g</p></div>
+            <div class="tare-fields" id="tare-fields"><label>空盘皮重<div><select id="tare" aria-label="空盘皮重"><option value="200">通用空盘 · 200 g</option></select><i class="ph ph-caret-down" aria-hidden="true"></i></div></label><label>其他重量<div><select id="extra" aria-label="其他重量"><option value="0">无 · 0 g</option><option value="20">配重块 · 20 g</option><option value="50">金属支架 · 50 g</option><option value="100">转接座 · 100 g</option></select><i class="ph ph-caret-down" aria-hidden="true"></i></div></label></div>
+            <p id="weight-error" class="form-error" role="alert" hidden></p>
+          </div>
+          <div class="save-area" id="save-area"><div class="result-row"><span>剩余净重</span><strong><span id="result-value">812</span><small>g</small></strong></div><button class="save-button" id="save"><i class="ph ph-check" aria-hidden="true"></i><span>保存重量</span></button><p id="save-help">保存到拓竹云端，同时更新桌面小组件</p></div>
+          <div class="success-panel" id="success-panel" hidden><span class="success-icon"><i class="ph ph-check" aria-hidden="true"></i></span><h3>重量已更新</h3><p id="success-name">曜石黑 · 1 号位</p><div class="success-weight"><strong id="success-weight">812</strong><span>g</span></div><p class="success-sync"><i class="ph ph-check-circle" aria-hidden="true"></i>桌面小组件已同步</p><button id="done" class="save-button">返回桌面</button><button id="edit-again" class="text-button">继续修改</button></div>
+          <div class="editor-placeholder" id="editor-placeholder" hidden><i class="ph ph-scales" aria-hidden="true"></i><h3 id="placeholder-title">选择一盘耗材</h3><p id="placeholder-text">点按左侧小组件中的已装载料盘。</p><button class="save-button" id="recover" hidden>重新登录</button></div>
+          <div class="keypad" id="keypad" aria-label="数字键盘"><div class="keyboard-heading"><span>重量 · 克</span><button id="hide-keypad" aria-label="收起数字键盘"><i class="ph ph-keyboard" aria-hidden="true"></i><i class="ph ph-caret-down" aria-hidden="true"></i></button></div><div class="keys"><button data-key="1">1</button><button data-key="2">2</button><button data-key="3">3</button><button data-key="4">4</button><button data-key="5">5</button><button data-key="6">6</button><button data-key="7">7</button><button data-key="8">8</button><button data-key="9">9</button><button data-key="clear" class="key-secondary">清空</button><button data-key="0">0</button><button data-key="backspace" class="key-secondary" aria-label="删除一位"><i class="ph ph-backspace" aria-hidden="true"></i></button></div></div>
+          <div class="gesture-bar" aria-hidden="true"></div>
+        </div>
+        <p class="preview-note">整盘总重 − 空盘皮重 − 其他重量 = 剩余净重。</p>
+      </section>
+    </div>
+    <footer class="page-footer"><span>点击槽位 → 输入重量 → 保存并回到桌面</span><span>此稿模拟保存与刷新，可离线预览。</span></footer>
+  </main>
+  <script src="./android-widget.js"></script>
+</body>
+</html>

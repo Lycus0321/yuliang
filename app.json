@@ -2,14 +2,15 @@
   "expo": {
     "name": "余量",
     "slug": "filament-scale",
-    "version": "1.1.11",
+    "scheme": "yuliang",
+    "version": "1.1.13",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "backgroundColor": "#F3F4EF",
     "ios": {
       "supportsTablet": true,
-      "buildNumber": "23",
+      "buildNumber": "25",
       "bundleIdentifier": "com.yuliang.filament"
     },
     "android": {
@@ -21,7 +22,7 @@
       },
       "package": "com.yuliang.filament",
       "softwareKeyboardLayoutMode": "resize",
-      "versionCode": 23,
+      "versionCode": 25,
       "predictiveBackGestureEnabled": false
     },
     "web": {
@@ -50,7 +51,52 @@
           "resizeMode": "contain"
         }
       ],
-      "expo-status-bar"
+      "expo-status-bar",
+      "expo-router",
+      "./plugins/withFilamentWidgets",
+      [
+        "react-native-android-widget",
+        {
+          "widgets": [
+            {
+              "name": "FilamentWidget",
+              "label": "余量 · AMS 耗材 4×3",
+              "description": "查看 AMS 槽位余量，点按料盘快速修改重量",
+              "previewImage": "./assets/widget-preview.png",
+              "minWidth": "250dp",
+              "minHeight": "180dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 3,
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            },
+            {
+              "name": "FilamentWidgetCompact",
+              "label": "余量 · AMS 耗材 4×2",
+              "description": "查看 AMS 槽位余量，点按料盘快速修改重量",
+              "previewImage": "./assets/widget-preview.png",
+              "minWidth": "250dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            },
+            {
+              "name": "FilamentWidgetStrip",
+              "label": "余量 · AMS 耗材 4×1",
+              "description": "查看 AMS 槽位余量，点按料盘快速修改重量",
+              "previewImage": "./assets/widget-preview.png",
+              "minWidth": "250dp",
+              "minHeight": "56dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 1,
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            }
+          ]
+        }
+      ]
     ]
   }
 }

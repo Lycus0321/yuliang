@@ -31,6 +31,11 @@ export type Session = {
   demo?: boolean;
 };
 
+export type SyncStatus = {
+  state: 'idle' | 'syncing' | 'success' | 'error';
+  label: string;
+};
+
 export type LoginResult =
   | { kind: 'success'; session: Session }
   | { kind: 'code-required'; message: string }

@@ -19,6 +19,7 @@ import {
   Switch,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import {
@@ -114,6 +115,8 @@ export function PreferencesManagerModal({
   onChange,
   onClose,
 }: Props) {
+  const { width } = useWindowDimensions();
+  const compact = width < 560;
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
   const [presetBrand, setPresetBrand] = useState('');
@@ -664,8 +667,8 @@ export function PreferencesManagerModal({
       ? `${option.colorScope.vendor} / ${option.colorScope.type} / ${option.name}`
       : option.name;
     return (
-      <View key={option.id} style={styles.row}>
-        <View style={[styles.copy, option.locked && styles.copyLocked]}>
+      <View key={option.id} style={[styles.row, compact && styles.rowCompact]}>
+        <View style={[styles.copy, compact && styles.copyCompact, option.locked && styles.copyLocked]}>
           <View style={styles.nameRow}>
             {option.colorHex ? (
               <View
@@ -679,54 +682,60 @@ export function PreferencesManagerModal({
           </View>
           <Text style={styles.meta}>{option.meta}</Text>
         </View>
-        {isPreset || (kind === 'color' && option.custom) ? (
-          <Pressable
-            accessibilityLabel={`编辑${option.name}`}
-            onPress={() =>
-              isPreset
-                ? startEditingPreset(option.id)
-                : startEditingColor(option.id)
-            }
-            style={styles.icon}
-          >
-            <Pencil color={colors.muted} size={16} strokeWidth={1.7} />
-          </Pressable>
-        ) : null}
-        {isPreset ? (
-          <Pressable
-            accessibilityLabel={`将${option.name}设为默认`}
-            onPress={() => makeDefault(option.id)}
-            style={styles.icon}
-          >
-            <Star
-              color={option.isDefault ? colors.primary : colors.muted}
-              fill={option.isDefault ? colors.primary : 'transparent'}
-              size={17}
-            />
-          </Pressable>
-        ) : null}
-        <Switch
-          accessibilityLabel={`显示${option.switchLabel || optionPath}`}
-          disabled={option.locked}
-          onValueChange={() => toggle(option)}
-          thumbColor={colors.white}
-          trackColor={{ false: '#C9CEC8', true: colors.primary }}
-          value={!option.hidden}
-        />
-        {option.custom ? (
-          <Pressable
-            accessibilityLabel={`删除${option.switchLabel || option.name}`}
-            onPress={() =>
-              setPendingDelete({
-                id: option.id,
-                name: option.switchLabel || option.name,
-              })
-            }
-            style={styles.icon}
-          >
-            <Trash2 color={colors.danger} size={17} />
-          </Pressable>
-        ) : null}
+        <View style={styles.rowActions}>
+          {isPreset || (kind === 'color' && option.custom) ? (
+            <Pressable
+              accessibilityLabel={`编辑${option.name}`}
+              accessibilityRole="button"
+              onPress={() =>
+                isPreset
+                  ? startEditingPreset(option.id)
+                  : startEditingColor(option.id)
+              }
+              style={styles.icon}
+            >
+              <Pencil color={colors.muted} size={16} strokeWidth={1.7} />
+            </Pressable>
+          ) : null}
+          {isPreset ? (
+            <Pressable
+              accessibilityLabel={`将${option.name}设为默认`}
+              accessibilityRole="button"
+              aria-selected={option.isDefault}
+              onPress={() => makeDefault(option.id)}
+              style={styles.icon}
+            >
+              <Star
+                color={option.isDefault ? colors.primary : colors.muted}
+                fill={option.isDefault ? colors.primary : 'transparent'}
+                size={17}
+              />
+            </Pressable>
+          ) : null}
+          <Switch
+            accessibilityLabel={`显示${option.switchLabel || optionPath}`}
+            disabled={option.locked}
+            onValueChange={() => toggle(option)}
+            thumbColor={colors.white}
+            trackColor={{ false: '#C9CEC8', true: colors.primary }}
+            value={!option.hidden}
+          />
+          {option.custom ? (
+            <Pressable
+              accessibilityLabel={`删除${option.switchLabel || option.name}`}
+              accessibilityRole="button"
+              onPress={() =>
+                setPendingDelete({
+                  id: option.id,
+                  name: option.switchLabel || option.name,
+                })
+              }
+              style={styles.icon}
+            >
+              <Trash2 color={colors.danger} size={17} />
+            </Pressable>
+          ) : null}
+        </View>
       </View>
     );
   };
@@ -1399,7 +1408,21 @@ const styles = StyleSheet.create({
     gap: 10,
     minHeight: 52,
   },
-  copy: { flex: 1 },
+  rowCompact: {
+    alignItems: 'stretch',
+    flexDirection: 'column',
+    gap: 6,
+    paddingVertical: 10,
+  },
+  rowActions: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexShrink: 0,
+    gap: 10,
+    justifyContent: 'flex-end',
+  },
+  copy: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 },
+  copyCompact: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto' },
   copyLocked: { opacity: 0.5 },
   nameRow: {
     alignItems: 'center',
@@ -1414,7 +1437,7 @@ const styles = StyleSheet.create({
     height: 18,
     width: 18,
   },
-  name: { color: colors.ink, fontFamily: 'Inter_500Medium', fontSize: 14 },
+  name: { color: colors.ink, flexShrink: 1, fontFamily: 'Inter_500Medium', fontSize: 14 },
   meta: { color: colors.muted, fontFamily: 'Inter_400Regular', fontSize: 13 },
   icon: { alignItems: 'center', height: 44, justifyContent: 'center', width: 44 },
   formError: {

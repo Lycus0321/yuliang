@@ -36,6 +36,20 @@ export function LoginScreen({ onAuthenticated }: Props) {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
+  const resetVerification = () => {
+    setStage('credentials');
+    setCode('');
+    setTfaKey('');
+    setMessage('');
+    setError('');
+  };
+
+  const changeRegion = (next: Region) => {
+    if (busy || next === region) return;
+    setRegion(next);
+    resetVerification();
+  };
+
   const handleLogin = async () => {
     if (busy) return;
     if (!email.trim()) {
@@ -149,9 +163,10 @@ export function LoginScreen({ onAuthenticated }: Props) {
             <Pressable
               accessibilityLabel="中国大陆区"
               accessibilityRole="button"
-              accessibilityState={{ selected: region === 'china' }}
+              aria-selected={region === 'china'}
+              disabled={busy}
               hitSlop={2}
-              onPress={() => setRegion('china')}
+              onPress={() => changeRegion('china')}
               style={[styles.regionItem, region === 'china' && styles.regionActive]}
             >
               <Text
@@ -166,9 +181,10 @@ export function LoginScreen({ onAuthenticated }: Props) {
             <Pressable
               accessibilityLabel="国际区"
               accessibilityRole="button"
-              accessibilityState={{ selected: region === 'global' }}
+              aria-selected={region === 'global'}
+              disabled={busy}
               hitSlop={2}
-              onPress={() => setRegion('global')}
+              onPress={() => changeRegion('global')}
               style={[styles.regionItem, region === 'global' && styles.regionActive]}
             >
               <Text
@@ -189,7 +205,7 @@ export function LoginScreen({ onAuthenticated }: Props) {
               accessibilityLabel="Bambu 账号"
               autoCapitalize="none"
               autoComplete="email"
-              editable={stage === 'credentials'}
+              editable={stage === 'credentials' && !busy}
               keyboardType="email-address"
               onChangeText={setEmail}
               placeholder="邮箱或手机号"
@@ -208,6 +224,7 @@ export function LoginScreen({ onAuthenticated }: Props) {
               accessibilityLabel="Bambu 密码"
                 autoCapitalize="none"
                 autoComplete="current-password"
+                editable={!busy}
                 onChangeText={setPassword}
                 onSubmitEditing={handleLogin}
                 placeholder="输入 Bambu 密码"
@@ -228,8 +245,9 @@ export function LoginScreen({ onAuthenticated }: Props) {
                 <Pressable
                   accessibilityLabel="返回账号登录"
                   accessibilityRole="button"
+                  disabled={busy}
                   hitSlop={8}
-                  onPress={() => setStage('credentials')}
+                  onPress={resetVerification}
                 >
                   <Text style={styles.changeAccount}>返回账号</Text>
                 </Pressable>
@@ -237,6 +255,7 @@ export function LoginScreen({ onAuthenticated }: Props) {
               <TextInput
                 accessibilityLabel="登录验证码"
                 autoFocus
+                editable={!busy}
                 keyboardType="number-pad"
                 onChangeText={setCode}
                 onSubmitEditing={handleLogin}

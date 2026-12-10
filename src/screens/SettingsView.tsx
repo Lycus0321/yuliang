@@ -39,7 +39,7 @@ import {
   availableTarePresets,
 } from '../preferencesCatalog';
 import { colors, radii, shadow, type } from '../theme';
-import type { CatalogEntry, Session } from '../types';
+import type { CatalogEntry, Session, SyncStatus } from '../types';
 
 type SettingsSection = 'security' | 'materials' | 'data';
 
@@ -47,6 +47,7 @@ type Props = {
   catalog: CatalogEntry[];
   forceRfidEdit: boolean;
   session: Session;
+  syncStatus: SyncStatus;
   onForceRfidEditChange: (value: boolean) => void;
   preferences: AppPreferences;
   presets: CatalogEntry[];
@@ -62,6 +63,7 @@ export function SettingsView({
   catalog,
   forceRfidEdit,
   session,
+  syncStatus,
   preferences,
   onForceRfidEditChange,
   onImportPreferences,
@@ -208,7 +210,7 @@ export function SettingsView({
                             {session.demo ? '演示账户' : session.email || '拓竹账户'}
                           </Text>
                           <Text style={styles.settingMeta}>
-                            {regionText} · {session.demo ? '本地演示数据' : '云端已连接'}
+                            {regionText} · {session.demo ? '本地演示数据' : syncStatus.label}
                           </Text>
                         </View>
                       </View>
@@ -263,7 +265,7 @@ export function SettingsView({
                         </Text>
                       </View>
                     }
-                    action={<StatusTag label={session.demo ? '演示模式' : '已连接'} />}
+                    action={<StatusTag label={session.demo ? '演示模式' : syncStatus.label} error={syncStatus.state === 'error'} />}
                   />
                 </SettingsBlock>
               </>
@@ -612,14 +614,16 @@ function InfoBox({
 function StatusTag({
   label,
   icon,
+  error = false,
 }: {
   label: string;
   icon?: React.ReactNode;
+  error?: boolean;
 }) {
   return (
-    <View style={styles.statusTag}>
+    <View style={[styles.statusTag, error && styles.statusTagError]}>
       {icon}
-      <Text style={styles.statusText}>{label}</Text>
+      <Text style={[styles.statusText, error && styles.statusTextError]}>{label}</Text>
     </View>
   );
 }
@@ -985,6 +989,8 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_600SemiBold',
     fontSize: 13,
   },
+  statusTagError: { backgroundColor: colors.dangerSoft },
+  statusTextError: { color: colors.danger },
   primaryButton: {
     alignItems: 'center',
     backgroundColor: colors.primary,

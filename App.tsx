@@ -5,8 +5,9 @@ import { Inter_700Bold } from '@expo-google-fonts/inter/700Bold';
 import { useFonts } from 'expo-font';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
+import { useFocusEffect } from 'expo-router';
 import { Cloud } from 'lucide-react-native';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
@@ -36,6 +37,7 @@ import {
   mergePreferences,
   normalizePreferences,
   savePreferences,
+  subscribePreferences,
   type AppPreferences,
 } from './src/preferences';
 import { CatalogView } from './src/screens/CatalogView';
@@ -58,8 +60,11 @@ import type {
   Spool,
   SpoolEditorTab,
   SpoolUpdate,
+  SyncStatus,
 } from './src/types';
 import { confirmAction } from './src/confirm';
+import { syncWidgets } from './src/widgets/service';
+import { readWidgetSnapshot } from './src/widgets/storage';
 
 export default function App() {
   const [fontsLoaded, fontError] = useFonts({
@@ -85,6 +90,7 @@ function AppContent() {
   const [booting, setBooting] = useState(true);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [view, setView] = useState<AppView>('library');
   const [libraryState, setLibraryState] = useState<LibraryViewState>(
@@ -96,6 +102,23 @@ function AppContent() {
   const [preferences, setPreferences] = useState<AppPreferences>(defaultPreferences);
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [presets, setPresets] = useState<CatalogEntry[]>([]);
+  const spoolRequestVersion = useRef(0);
+  const activeSpoolRequest = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || booting) return;
+    if (!session) { void syncWidgets(null); return; }
+    if (lastSyncedAt !== null) {
+      void syncWidgets(session, spools, lastSyncedAt, error ? 'offline' : 'ready');
+    }
+  }, [booting, error, lastSyncedAt, session, spools]);
+
+  const invalidateSpoolRequests = useCallback(() => {
+    spoolRequestVersion.current += 1;
+    activeSpoolRequest.current = null;
+    setLoading(false);
+    setRefreshing(false);
+  }, []);
 
   useEffect(() => {
     if (Platform.OS !== 'android' || !session) return;
@@ -132,6 +155,7 @@ function AppContent() {
   }, []);
 
   const expireSession = useCallback(async () => {
+    invalidateSpoolRequests();
     await clearSession();
     setSession(null);
     setSpools([]);
@@ -139,9 +163,25 @@ function AppContent() {
     setPresets([]);
     setSelectedSpool(null);
     setLibraryState(defaultLibraryViewState);
+    setLastSyncedAt(null);
     setError('');
     setView('library');
-  }, []);
+  }, [invalidateSpoolRequests]);
+
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== 'android' || !session) return;
+    let active = true;
+    void Promise.all([loadPreferences(), readWidgetSnapshot(session)]).then(([stored, snapshot]) => {
+      if (!active) return;
+      setPreferences(stored);
+      setForceRfidEdit(stored.forceRfidEdit);
+      if (!snapshot) return;
+      if (snapshot.state === 'expired') { void expireSession(); return; }
+      setSpools(snapshot.spools);
+      setLastSyncedAt(snapshot.updatedAt);
+    });
+    return () => { active = false; };
+  }, [expireSession, session]));
 
   const recoverIfUnauthorized = useCallback(
     async (err: unknown) => {
@@ -156,18 +196,32 @@ function AppContent() {
 
   const loadSpools = useCallback(
     async (activeSession: Session, refresh = false) => {
+      if (activeSpoolRequest.current !== null) return;
+      const version = ++spoolRequestVersion.current;
+      activeSpoolRequest.current = version;
+      const isCurrent = () => version === spoolRequestVersion.current;
       if (refresh) setRefreshing(true);
       else setLoading(true);
       setError('');
       try {
-        const next = activeSession.demo ? demoSpools : await getSpools(activeSession);
+        const startedAt = Date.now();
+        const cached = Platform.OS === 'android' ? await readWidgetSnapshot(activeSession) : null;
+        let next = activeSession.demo ? cached?.spools || demoSpools : await getSpools(activeSession);
+        if (!isCurrent()) return;
+        // A desktop edit may have finished while this screen's request was in flight.
+        const latest = Platform.OS === 'android' ? await readWidgetSnapshot(activeSession) : null;
+        if (!isCurrent()) return;
+        if (latest && (latest.updatedAt || 0) > startedAt) next = latest.spools;
         setSpools(next);
+        setLastSyncedAt(Date.now());
         if (!activeSession.demo) {
           try {
             const options = await getCatalog(activeSession);
+            if (!isCurrent()) return;
             setCatalog(options.catalog);
             setPresets(options.presets);
           } catch (catalogError) {
+            if (!isCurrent()) return;
             if (await recoverIfUnauthorized(catalogError)) return;
             const message =
               catalogError instanceof Error
@@ -177,11 +231,15 @@ function AppContent() {
           }
         }
       } catch (err) {
+        if (!isCurrent()) return;
         if (await recoverIfUnauthorized(err)) return;
         setError(err instanceof Error ? err.message : '读取耗材库失败，请重试。');
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (isCurrent()) {
+          activeSpoolRequest.current = null;
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [recoverIfUnauthorized],
@@ -199,21 +257,28 @@ function AppContent() {
       .finally(() => {
         if (active) setBooting(false);
       });
-    loadPreferences().then((stored) => {
+    const receivePreferences = (stored: AppPreferences) => {
+      if (!active) return;
       setPreferences(stored);
       setForceRfidEdit(stored.forceRfidEdit);
-    });
+    };
+    const unsubscribePreferences = subscribePreferences(receivePreferences);
+    void loadPreferences().then(receivePreferences);
     return () => {
       active = false;
+      unsubscribePreferences();
     };
   }, [loadSpools]);
 
   const handleAuthenticated = async (nextSession: Session) => {
+    invalidateSpoolRequests();
     await writeSession(nextSession);
+    if (Platform.OS === 'android') await syncWidgets(nextSession, [], null);
     setSession(nextSession);
     setView('library');
     setLibraryState(defaultLibraryViewState);
     setSpools([]);
+    setLastSyncedAt(null);
     void loadSpools(nextSession);
   };
 
@@ -258,7 +323,7 @@ function AppContent() {
     setForceRfidEdit(value);
     setPreferences((current) => {
       const next = { ...current, forceRfidEdit: value };
-      void savePreferences(next);
+      void savePreferences(next, current);
       return next;
     });
   };
@@ -266,7 +331,7 @@ function AppContent() {
   const handlePreferencesChange = (next: AppPreferences) => {
     setPreferences(next);
     setForceRfidEdit(next.forceRfidEdit);
-    void savePreferences(next);
+    void savePreferences(next, preferences);
   };
 
   const handleWeightMemoryChange = (
@@ -282,7 +347,7 @@ function AppContent() {
           [String(spoolId)]: { tarePresetId, extraPresetId },
         },
       };
-      void savePreferences(next);
+      void savePreferences(next, current);
       return next;
     });
   };
@@ -322,13 +387,15 @@ function AppContent() {
         : mergePreferences(preferences, imported);
     setPreferences(next);
     setForceRfidEdit(next.forceRfidEdit);
-    await savePreferences(next);
+    await savePreferences(next, mode === 'replace' ? undefined : preferences);
     return true;
   };
 
   const handleSaveWeight = async (spool: Spool, remaining: number) => {
     if (!session) throw new Error('登录状态已失效。');
+    invalidateSpoolRequests();
     if (session.demo) {
+      setLastSyncedAt(Date.now());
       setSpools((current) =>
         current.map((item) =>
           item.id === spool.id ? { ...item, netWeight: remaining } : item,
@@ -338,10 +405,12 @@ function AppContent() {
     }
 
     try {
-      const updated = await updateSpool(session, spool, { netWeight: remaining });
+      await updateSpool(session, spool, { netWeight: remaining });
+      invalidateSpoolRequests();
+      setLastSyncedAt(Date.now());
       setSpools((current) =>
         current.map((item) =>
-          item.id === spool.id ? { ...item, ...updated, netWeight: remaining } : item,
+          item.id === spool.id ? { ...item, netWeight: remaining } : item,
         ),
       );
     } catch (err) {
@@ -356,8 +425,11 @@ function AppContent() {
 
   const handleDeleteSpool = async (spool: Spool) => {
     if (!session) throw new Error('登录状态已失效。');
+    invalidateSpoolRequests();
     try {
       if (!session.demo) await deleteSpool(session, spool.id);
+      invalidateSpoolRequests();
+      setLastSyncedAt(Date.now());
       setSpools((current) => current.filter((item) => item.id !== spool.id));
       setPreferences((current) => {
         const key = String(spool.id);
@@ -365,7 +437,7 @@ function AppContent() {
         const spoolWeights = { ...current.spoolWeights };
         delete spoolWeights[key];
         const next = { ...current, spoolWeights };
-        void savePreferences(next);
+        void savePreferences(next, current);
         return next;
       });
     } catch (err) {
@@ -376,7 +448,9 @@ function AppContent() {
 
   const handleSaveBasic = async (spool: Spool, update: SpoolUpdate) => {
     if (!session) throw new Error('登录状态已失效。');
+    invalidateSpoolRequests();
     if (session.demo) {
+      setLastSyncedAt(Date.now());
       setSpools((current) =>
         current.map((item) => (item.id === spool.id ? { ...item, ...update } : item)),
       );
@@ -414,7 +488,9 @@ function AppContent() {
           `云端未保留 ${mismatches.join('、')}。该 RFID 料盘可能由标签数据锁定。`,
         );
       }
+      invalidateSpoolRequests();
       setSpools(refreshed);
+      setLastSyncedAt(Date.now());
     } catch (err) {
       await recoverIfUnauthorized(err);
       throw err;
@@ -430,6 +506,21 @@ function AppContent() {
       </>
     );
   }
+
+  const syncStatus: SyncStatus = loading || refreshing
+    ? { state: 'syncing', label: session.demo ? '正在刷新本地数据' : '正在同步云端' }
+    : error
+      ? { state: 'error', label: '同步失败' }
+      : session.demo
+        ? { state: 'success', label: '本地数据' }
+        : lastSyncedAt
+          ? {
+              state: 'success',
+              label: `已同步 ${new Date(lastSyncedAt).toLocaleTimeString([], {
+                hour: '2-digit', minute: '2-digit', hour12: false,
+              })}`,
+            }
+          : { state: 'idle', label: '尚未同步' };
 
   return (
     <View style={styles.app}>
@@ -453,6 +544,7 @@ function AppContent() {
             onChangeView={setView}
             onLogout={handleLogout}
             session={session}
+            syncStatus={syncStatus}
             view={view}
           />
         </View>
@@ -468,6 +560,7 @@ function AppContent() {
             onStateChange={setLibraryState}
             refreshing={refreshing}
             spools={spools}
+            syncStatus={syncStatus}
             state={libraryState}
           />
         ) : view === 'catalog' ? (
@@ -482,6 +575,7 @@ function AppContent() {
             catalog={catalog}
             forceRfidEdit={forceRfidEdit}
             session={session}
+            syncStatus={syncStatus}
             onForceRfidEditChange={handleForceRfidEditChange}
             onImportPreferences={handleImportPreferences}
             onLogout={handleLogout}
@@ -504,6 +598,7 @@ function AppContent() {
             onChangeView={setView}
             onLogout={handleLogout}
             session={session}
+            syncStatus={syncStatus}
             view={view}
           />
         </View>
