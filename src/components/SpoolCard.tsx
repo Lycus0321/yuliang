@@ -1,7 +1,11 @@
+"use no memo";
+/* eslint-disable react-hooks/refs -- Animated.Value interpolation is stable across renders */
+
 import { LinearGradient } from 'expo-linear-gradient';
 import {
   CloudCheck,
   Nfc,
+  PackageMinus,
   Pencil,
   Scale,
   SquarePen,
@@ -17,7 +21,7 @@ import {
   View,
   type ViewStyle,
 } from 'react-native';
-import { colors, radii, rgba, shadow } from '../theme';
+import { colors, radii, rgba, useIsDarkTheme } from '../theme';
 import type { Spool } from '../types';
 
 type Props = {
@@ -25,6 +29,7 @@ type Props = {
   spool: Spool;
   onPress: () => void;
   onEdit?: () => void;
+  onConsume?: () => void;
   onWeigh?: () => void;
   style?: ViewStyle | ViewStyle[];
 };
@@ -56,15 +61,18 @@ export function SpoolCard({
   spool,
   onPress,
   onEdit,
+  onConsume,
   onWeigh,
   style,
 }: Props) {
   const { width } = useWindowDimensions();
+  const dark = useIsDarkTheme();
   const compactList = width < 640;
   const editAction = onEdit || onPress;
+  const consumeAction = onConsume || onPress;
   const weighAction = onWeigh || onPress;
   const [hovered, setHovered] = useState(false);
-  const [hoveredAction, setHoveredAction] = useState<'weigh' | 'edit' | null>(null);
+  const [hoveredAction, setHoveredAction] = useState<'weigh' | 'consume' | 'edit' | null>(null);
   const lift = useRef(new Animated.Value(0)).current;
   const total = Math.max(1, spool.totalNetWeight || 1000);
   const remaining = Math.max(0, Math.round(spool.netWeight || 0));
@@ -75,7 +83,7 @@ export function SpoolCard({
   const gradientColors = [
     rgba(accent, 0.3),
     rgba(accent, 0.11),
-    'rgba(255,255,255,0.92)',
+    dark ? 'rgba(30,35,32,0.94)' : 'rgba(255,255,255,0.86)',
   ] as const;
 
   const updateHover = (value: boolean) => {
@@ -102,15 +110,37 @@ export function SpoolCard({
           onPress={weighAction}
           style={({ pressed }) => [
             styles.quickButton,
-            styles.quickButtonPrimary,
             pressed && styles.pressed,
           ]}
         >
-          <Scale color={colors.primary} size={16} strokeWidth={1.7} />
+          <Scale color={colors.muted} size={16} strokeWidth={1.7} />
         </Pressable>
         {hoveredAction === 'weigh' ? (
           <View pointerEvents="none" style={styles.quickTooltip}>
             <Text style={styles.quickTooltipText}>称重</Text>
+          </View>
+        ) : null}
+      </View>
+      <View style={styles.quickActionWrap}>
+        <Pressable
+          accessibilityLabel="记录本次消耗"
+          accessibilityHint="根据本次打印消耗和本盘预留推算余量"
+          accessibilityRole="button"
+          hitSlop={10}
+          onHoverIn={() => setHoveredAction('consume')}
+          onHoverOut={() => setHoveredAction(null)}
+          onPress={consumeAction}
+          style={({ pressed }) => [
+            styles.quickButton,
+            styles.quickButtonPrimary,
+            pressed && styles.pressed,
+          ]}
+        >
+          <PackageMinus color={colors.primary} size={16} strokeWidth={1.7} />
+        </Pressable>
+        {hoveredAction === 'consume' ? (
+          <View pointerEvents="none" style={styles.quickTooltip}>
+            <Text style={styles.quickTooltipText}>记消耗</Text>
           </View>
         ) : null}
       </View>
@@ -364,7 +394,7 @@ export function SpoolCard({
 
 const styles = StyleSheet.create({
   shell: {
-    backgroundColor: 'rgba(255,255,255,0.84)',
+    backgroundColor: colors.glass,
     borderRadius: radii.medium,
     boxShadow: '0 8px 24px rgba(26,43,35,0.06)',
     overflow: 'hidden',
@@ -403,7 +433,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexDirection: 'row',
     gap: 12,
-    paddingRight: 62,
+    paddingRight: 88,
   },
   listPrimary: {
     alignItems: 'center',
@@ -441,7 +471,7 @@ const styles = StyleSheet.create({
   },
   listCompactMode: {
     alignItems: 'center',
-    backgroundColor: 'rgba(29,29,31,0.055)',
+    backgroundColor: colors.control,
     borderRadius: 999,
     flexDirection: 'row',
     gap: 3,
@@ -476,7 +506,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexDirection: 'row',
     gap: 6,
-    paddingRight: 62,
+    paddingRight: 88,
   },
   titleSwatch: {
     alignItems: 'center',
@@ -486,7 +516,7 @@ const styles = StyleSheet.create({
     width: 32,
   },
   titleSwatchCore: {
-    backgroundColor: 'rgba(255,255,255,0.55)',
+    backgroundColor: colors.controlStrong,
     borderRadius: 999,
     height: 9,
     width: 9,
@@ -496,6 +526,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   title: {
+    color: colors.ink,
     fontFamily: 'Inter_600SemiBold',
     fontSize: 15,
     letterSpacing: 0,
@@ -522,7 +553,7 @@ const styles = StyleSheet.create({
   },
   quickButton: {
     alignItems: 'center',
-    backgroundColor: 'rgba(29,29,31,0.045)',
+    backgroundColor: colors.control,
     borderRadius: 8,
     height: 24,
     justifyContent: 'center',
@@ -576,7 +607,7 @@ const styles = StyleSheet.create({
   },
   mode: {
     alignItems: 'center',
-    backgroundColor: 'rgba(29,29,31,0.055)',
+    backgroundColor: colors.control,
     borderRadius: 999,
     flexDirection: 'row',
     gap: 4,
@@ -608,6 +639,7 @@ const styles = StyleSheet.create({
     marginTop: 9,
   },
   grams: {
+    color: colors.ink,
     fontFamily: 'Inter_700Bold',
     fontSize: 25,
     letterSpacing: -0.02,
@@ -626,14 +658,14 @@ const styles = StyleSheet.create({
     marginLeft: 'auto',
   },
   progress: {
-    backgroundColor: 'rgba(29,29,31,0.08)',
+    backgroundColor: colors.controlStrong,
     borderRadius: 999,
     height: 4,
     marginTop: 8,
     overflow: 'hidden',
   },
   progressFill: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.buttonPrimary,
     borderRadius: 999,
     height: '100%',
   },

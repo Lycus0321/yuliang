@@ -1,3 +1,6 @@
+"use no memo";
+/* eslint-disable react-hooks/set-state-in-effect -- reset form fields when the managed category changes */
+
 import {
   Check,
   ChevronDown,
@@ -717,7 +720,7 @@ export function PreferencesManagerModal({
             disabled={option.locked}
             onValueChange={() => toggle(option)}
             thumbColor={colors.white}
-            trackColor={{ false: '#C9CEC8', true: colors.primary }}
+            trackColor={{ false: colors.controlStrong, true: colors.primary }}
             value={!option.hidden}
           />
           {option.custom ? (
@@ -1038,7 +1041,7 @@ function PresetAssociationPicker({
 }: {
   visible: boolean;
   title: string;
-  options: Array<{ value: string; label: string; meta?: string }>;
+  options: { value: string; label: string; meta?: string }[];
   selected: string;
   onSelect: (value: string) => void;
   onClose: () => void;
@@ -1455,7 +1458,7 @@ const styles = StyleSheet.create({
   createButton: {
     alignItems: 'center',
     alignSelf: 'flex-end',
-    backgroundColor: colors.primary,
+    backgroundColor: colors.buttonPrimary,
     borderRadius: radii.control,
     flexDirection: 'row',
     gap: 6,
@@ -1557,7 +1560,7 @@ const styles = StyleSheet.create({
   },
   addButton: {
     alignItems: 'center',
-    backgroundColor: colors.primary,
+    backgroundColor: colors.buttonPrimary,
     borderRadius: radii.control,
     flexDirection: 'row',
     gap: 4,

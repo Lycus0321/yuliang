@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/filament_widget_background"
+    android:clipToOutline="true"
+    android:orientation="vertical"
+    android:padding="12dp">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="28dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
+            android:text="余量"
+            android:textColor="@color/yuliang_primary"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="X1 Carbon · AMS 1"
+            android:textColor="@color/yuliang_ink"
+            android:textSize="11sp" />
+    </LinearLayout>
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="8dp"
+        android:layout_weight="1"
+        android:orientation="horizontal">
+        <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="2dp" android:layout_weight="1" android:background="@color/yuliang_mint" android:orientation="vertical">
+            <TextView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="2" android:background="#202421" android:gravity="bottom" android:padding="7dp" android:text="1       81%" android:textColor="#F8FAF4" android:textSize="12sp" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="7dp" android:text="812 g&#10;曜石黑&#10;PLA Basic" android:textColor="@color/yuliang_ink" android:textSize="12sp" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="2dp" android:layout_weight="1" android:background="@color/yuliang_surface" android:orientation="vertical">
+            <TextView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="2" android:gravity="top" android:padding="7dp" android:text="2" android:textColor="@color/yuliang_muted" android:textSize="12sp" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="7dp" android:text="—&#10;未装载" android:textColor="@color/yuliang_muted" android:textSize="12sp" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="2dp" android:layout_weight="1" android:background="@color/yuliang_mint" android:orientation="vertical">
+            <TextView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="2" android:background="#E8A4AE" android:gravity="bottom" android:padding="7dp" android:text="3       13%" android:textColor="#17231C" android:textSize="12sp" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="7dp" android:text="126 g&#10;樱花粉&#10;PLA Matte" android:textColor="@color/yuliang_ink" android:textSize="12sp" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="2dp" android:layout_weight="1" android:background="@color/yuliang_surface" android:orientation="vertical">
+            <TextView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="2" android:gravity="top" android:padding="7dp" android:text="4" android:textColor="@color/yuliang_muted" android:textSize="12sp" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:padding="7dp" android:text="—&#10;未装载" android:textColor="@color/yuliang_muted" android:textSize="12sp" />
+        </LinearLayout>
+    </LinearLayout>
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="16dp"
+        android:text="刚刚更新                         2 盘已装载"
+        android:textColor="@color/yuliang_muted"
+        android:textSize="9sp" />
+</LinearLayout>

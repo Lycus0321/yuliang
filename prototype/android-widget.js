@@ -1,7 +1,7 @@
 const initialSpools = [
-  { id: 101, device: 'x1', slot: 0, name: '曜石黑', vendor: 'Bambu Lab', material: 'PLA Basic', color: '#292f2a', weight: 812, tare: 200, extra: 0 },
-  { id: 102, device: 'x1', slot: 2, name: '樱花粉', vendor: 'Bambu Lab', material: 'PLA Matte', color: '#e0a4b0', weight: 126, tare: 200, extra: 0 },
-  { id: 105, device: 'p1', slot: 1, name: '深灰', vendor: 'Bambu Lab', material: 'PETG-CF', color: '#626b65', weight: 242, tare: 200, extra: 0 },
+  { id: 101, device: 'x1', slot: 0, name: '曜石黑', vendor: 'Bambu Lab', material: 'PLA Basic', color: '#292f2a', weight: 812, reserve: 1 },
+  { id: 102, device: 'x1', slot: 2, name: '樱花粉', vendor: 'Bambu Lab', material: 'PLA Matte', color: '#e0a4b0', weight: 126, reserve: 0 },
+  { id: 105, device: 'p1', slot: 1, name: '深灰', vendor: 'Bambu Lab', material: 'PETG-CF', color: '#626b65', weight: 242, reserve: 1 },
 ];
 const deviceNames = { x1: 'X1 Carbon', p1: 'P1S' };
 const byId = (id) => document.getElementById(id);
@@ -36,13 +36,22 @@ function renderWidget() {
     button.disabled = !spool || saving;
     if (spool) {
       button.style.setProperty('--spool', spool.color);
+      // The number is on the actual filament color; keep it legible for both
+      // very light and very dark materials without changing their colors.
+      const rgb = spool.color.match(/[0-9a-f]{2}/gi).map((channel) => parseInt(channel, 16));
+      const luminance = rgb.reduce((sum, channel, index) => {
+        const value = channel / 255;
+        return sum + (value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4) * [.2126, .7152, .0722][index];
+      }, 0);
+      button.style.setProperty('--on-spool', luminance > .179 ? '#17231c' : '#f8faf4');
+      button.style.setProperty('--low-on-spool', luminance > .179 ? '#9f4f2d' : '#f0b27b');
       button.setAttribute('aria-label', (slot + 1) + ' 号位，' + spool.name + '，剩余 ' + spool.weight + ' 克');
       button.setAttribute('aria-pressed', String(spool.id === selectedId));
-      button.innerHTML = '<span class="slot-number">' + (slot + 1) + '<i class="ph ph-arrow-up-right" aria-hidden="true"></i></span><span class="spool-disc" aria-hidden="true"></span><span class="slot-name">' + spool.name + '</span><span class="slot-weight">' + spool.weight + '<small>g</small></span><span class="slot-progress" aria-hidden="true"><span style="width:' + Math.min(100, spool.weight / 10) + '%"></span></span>';
+      button.innerHTML = '<span class="slot-color"><span class="slot-number">' + (slot + 1) + '<i class="ph ph-arrow-up-right" aria-hidden="true"></i></span><span class="slot-level">' + Math.round(Math.min(100, spool.weight / 10)) + '%</span></span><span class="slot-details"><span class="slot-weight" data-digits="' + String(spool.weight).length + '">' + spool.weight + '<small>g</small></span><span class="slot-name">' + spool.name + '</span><span class="slot-material">' + spool.material + '</span></span>';
       button.addEventListener('click', () => openEditor(spool.id));
     } else {
       button.setAttribute('aria-label', (slot + 1) + ' 号位，未装载');
-      button.innerHTML = '<span class="slot-number">' + (slot + 1) + '</span><span class="empty-disc" aria-hidden="true"></span><span class="slot-name">未装载</span>';
+      button.innerHTML = '<span class="slot-color"><span class="slot-number">' + (slot + 1) + '</span><i class="ph ph-plus" aria-hidden="true"></i></span><span class="slot-details"><span class="slot-weight">—</span><span class="slot-name">未装载</span><span class="slot-material">空槽位</span></span>';
     }
     container.append(button);
   }
@@ -87,9 +96,8 @@ function openEditor(id) {
   byId('editor-material').textContent = spool.vendor + ' · ' + spool.material;
   byId('editor-spool').style.setProperty('--spool', spool.color);
   byId('editor-spool').innerHTML = '<span class="spool-disc"></span>';
-  byId('tare').value = spool.tare;
-  byId('extra').value = spool.extra;
-  byId('weight').value = Math.round(spool.weight + spool.tare + spool.extra);
+  byId('reserve').value = spool.reserve;
+  byId('weight').value = spool.weight > 60 ? 60 : '';
   byId('weight-help').textContent = '当前余量 ' + spool.weight + ' g';
   activeInput = byId('weight');
   showEditor(true);
@@ -102,19 +110,17 @@ function openEditor(id) {
 
 function readWeight() {
   const value = byId('weight').value.trim();
-  if (!value) return { error: '请输入整盘总重' };
-  if (!/^[0-9]+$/.test(value)) return { error: '请输入整数克重' };
-  const weight = Number(value);
-  if (weight > 20000) return { error: '整盘总重不能超过 20000 g' };
-  const tareText = byId('tare').value.trim();
-  if (!/^[0-9]+$/.test(tareText)) return { error: '皮重请输入非负整数克重' };
-  const tare = Number(tareText);
-  const extra = Number(byId('extra').value);
-  if (tare > 20000) return { error: '空盘皮重不能超过 20000 g' };
-  if (weight < tare + extra) return { error: '整盘总重不能小于皮重与附加重量之和' };
-  const net = weight - tare - extra;
-  if (net > 10000) return { error: '剩余净重不能超过 10000 g' };
-  return { net, tare, extra };
+  if (!value) return { error: '请输入本次打印消耗' };
+  if (!/^[0-9]+$/.test(value) || Number(value) <= 0) return { error: '本次消耗请输入正整数克重' };
+  const consumed = Number(value);
+  if (consumed > 10000) return { error: '本次消耗不能超过 10000 g' };
+  const reserveText = byId('reserve').value.trim() || '0';
+  if (!/^[0-9]+$/.test(reserveText)) return { error: '本盘预留请输入非负整数克重' };
+  const reserve = Number(reserveText);
+  if (reserve > 10000) return { error: '本盘预留不能超过 10000 g' };
+  const current = selectedSpool().weight;
+  if (consumed + reserve > current) return { error: '本次消耗与预留合计超过了当前余量' };
+  return { net: current - consumed - reserve, consumed, reserve };
 }
 
 function updateResult() {
@@ -122,6 +128,7 @@ function updateResult() {
   byId('weight-error').hidden = !result.error;
   byId('weight-error').textContent = result.error || '';
   byId('result-value').textContent = result.error ? '—' : result.net;
+  byId('preview-net').textContent = result.error ? '—' : result.net;
   byId('save').disabled = Boolean(result.error) || saving;
   byId('save-help').textContent = state === 'offline' ? '当前网络断开，连接后可保存到拓竹云端' : '保存到拓竹云端，同时更新桌面小组件';
 }
@@ -138,7 +145,7 @@ function setSaving(value) {
   for (const input of document.querySelectorAll('#editor-content input, #editor-content select, [data-key], #device, #preview-state, #back')) input.disabled = value;
   byId('keypad').setAttribute('aria-disabled', String(value));
   byId('save').setAttribute('aria-busy', String(value));
-  byId('save').innerHTML = value ? '<i class="ph ph-circle-notch" aria-hidden="true"></i><span>正在保存…</span>' : '<i class="ph ph-check" aria-hidden="true"></i><span>保存重量</span>';
+  byId('save').innerHTML = value ? '<i class="ph ph-circle-notch" aria-hidden="true"></i><span>正在保存…</span>' : '<i class="ph ph-check" aria-hidden="true"></i><span>保存本次消耗</span>';
   byId('save').classList.toggle('spinning', value);
   updateResult();
   renderWidget();
@@ -159,8 +166,7 @@ function save() {
   saveTimer = setTimeout(() => {
     if (version !== operationVersion) return;
     spool.weight = result.net;
-    spool.tare = result.tare;
-    spool.extra = result.extra;
+    spool.reserve = result.reserve;
     setSaving(false);
     byId('editor-content').hidden = true;
     byId('save-area').hidden = true;
@@ -207,8 +213,8 @@ document.querySelectorAll('[data-theme]').forEach((button) => button.addEventLis
 document.querySelectorAll('[data-preview]').forEach((button) => button.addEventListener('click', () => setMobilePreview(button.dataset.preview)));
 byId('weight').addEventListener('input', updateResult);
 byId('weight').addEventListener('focus', () => { activeInput = byId('weight'); byId('keypad').hidden = false; });
-byId('tare').addEventListener('change', updateResult);
-byId('extra').addEventListener('change', updateResult);
+byId('reserve').addEventListener('input', updateResult);
+byId('reserve').addEventListener('focus', () => { activeInput = byId('reserve'); byId('keypad').hidden = false; });
 document.querySelectorAll('[data-key]').forEach((button) => {
   button.addEventListener('mousedown', (event) => event.preventDefault());
   button.addEventListener('click', () => {

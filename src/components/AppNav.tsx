@@ -144,13 +144,14 @@ const styles = StyleSheet.create({
   },
   brandMark: {
     alignItems: 'center',
-    backgroundColor: colors.primary,
+    backgroundColor: colors.buttonPrimary,
     borderRadius: radii.small,
     height: 32,
     justifyContent: 'center',
     width: 32,
   },
   brandText: {
+    color: colors.ink,
     fontFamily: 'Inter_600SemiBold',
     fontSize: 17,
     letterSpacing: 0,
@@ -212,6 +213,7 @@ const styles = StyleSheet.create({
     minWidth: 120,
   },
   accountTitle: {
+    color: colors.ink,
     fontFamily: 'Inter_600SemiBold',
     fontSize: 13,
   },

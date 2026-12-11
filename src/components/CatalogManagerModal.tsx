@@ -1,3 +1,6 @@
+"use no memo";
+/* eslint-disable react-hooks/set-state-in-effect -- preserve the legacy catalog selection flow */
+
 import {
   ArrowLeft,
   Check,
@@ -667,7 +670,7 @@ export function CatalogManagerView({
                             toggleBrand(brand);
                           }}
                           thumbColor={colors.white}
-                          trackColor={{ false: '#C9CEC8', true: colors.primary }}
+                          trackColor={{ false: colors.controlStrong, true: colors.primary }}
                           value={!hidden}
                         />
                         {custom ? (
@@ -778,7 +781,7 @@ export function CatalogManagerView({
                             toggleType(type);
                           }}
                           thumbColor={colors.white}
-                          trackColor={{ false: '#C9CEC8', true: colors.primary }}
+                          trackColor={{ false: colors.controlStrong, true: colors.primary }}
                           value={!hidden}
                         />
                         {custom ? (
@@ -953,7 +956,7 @@ export function CatalogManagerView({
                                 onValueChange={() => toggleColor(color)}
                                 thumbColor={colors.white}
                                 trackColor={{
-                                  false: '#C9CEC8',
+                                  false: colors.controlStrong,
                                   true: colors.primary,
                                 }}
                                 value={!hidden}
@@ -1326,7 +1329,7 @@ const styles = StyleSheet.create({
   },
   backButton: {
     alignItems: 'center',
-    backgroundColor: colors.white,
+    backgroundColor: colors.surfaceElevated,
     borderColor: colors.line,
     borderRadius: radii.medium,
     borderWidth: 1,
@@ -1450,7 +1453,7 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
   inlineInput: {
-    backgroundColor: colors.white,
+    backgroundColor: colors.surfaceElevated,
     borderColor: colors.line,
     borderRadius: radii.medium,
     borderWidth: 1,
@@ -1465,7 +1468,7 @@ const styles = StyleSheet.create({
   },
   addNodeButton: {
     alignItems: 'center',
-    backgroundColor: colors.primary,
+    backgroundColor: colors.buttonPrimary,
     borderRadius: radii.medium,
     flexDirection: 'row',
     gap: 4,
@@ -1491,7 +1494,7 @@ const styles = StyleSheet.create({
   },
   nodeRow: {
     alignItems: 'center',
-    backgroundColor: colors.white,
+    backgroundColor: colors.surfaceElevated,
     borderColor: colors.line,
     borderRadius: radii.medium,
     borderWidth: 1,
@@ -1587,7 +1590,7 @@ const styles = StyleSheet.create({
   },
   selectTrigger: {
     alignItems: 'center',
-    backgroundColor: colors.white,
+    backgroundColor: colors.surfaceElevated,
     borderColor: colors.line,
     borderRadius: radii.medium,
     borderWidth: 1,
@@ -1610,7 +1613,7 @@ const styles = StyleSheet.create({
   },
   optionRow: {
     alignItems: 'center',
-    backgroundColor: colors.white,
+    backgroundColor: colors.surfaceElevated,
     borderColor: colors.line,
     borderRadius: radii.medium,
     borderWidth: 1,
@@ -1624,7 +1627,7 @@ const styles = StyleSheet.create({
   },
   secondaryButton: {
     alignItems: 'center',
-    backgroundColor: colors.white,
+    backgroundColor: colors.surfaceElevated,
     borderColor: colors.line,
     borderRadius: radii.medium,
     borderWidth: 1,
@@ -1640,7 +1643,7 @@ const styles = StyleSheet.create({
   },
   colorRow: {
     alignItems: 'center',
-    backgroundColor: colors.white,
+    backgroundColor: colors.surfaceElevated,
     borderColor: colors.line,
     borderRadius: radii.medium,
     borderWidth: 1,
@@ -1665,7 +1668,7 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   input: {
-    backgroundColor: colors.white,
+    backgroundColor: colors.surfaceElevated,
     borderColor: colors.line,
     borderRadius: radii.medium,
     borderWidth: 1,
@@ -1678,7 +1681,7 @@ const styles = StyleSheet.create({
   },
   primaryButton: {
     alignItems: 'center',
-    backgroundColor: colors.primary,
+    backgroundColor: colors.buttonPrimary,
     borderRadius: radii.medium,
     flexDirection: 'row',
     gap: 5,
@@ -1692,7 +1695,7 @@ const styles = StyleSheet.create({
   },
   cancelButton: {
     alignItems: 'center',
-    backgroundColor: colors.white,
+    backgroundColor: colors.surfaceElevated,
     borderColor: colors.line,
     borderRadius: radii.medium,
     borderWidth: 1,

@@ -37,6 +37,7 @@ import {
   mergePreferences,
   normalizePreferences,
   savePreferences,
+  spoolWeightPreferenceKey,
   subscribePreferences,
   type AppPreferences,
 } from './src/preferences';
@@ -53,7 +54,7 @@ import {
   readSession,
   writeSession,
 } from './src/storage';
-import { colors, radii } from './src/theme';
+import { colors, radii, useIsDarkTheme } from './src/theme';
 import type {
   CatalogEntry,
   Session,
@@ -65,6 +66,7 @@ import type {
 import { confirmAction } from './src/confirm';
 import { syncWidgets } from './src/widgets/service';
 import { readWidgetSnapshot } from './src/widgets/storage';
+import { sessionOwner } from './src/widgets/model';
 
 export default function App() {
   const [fontsLoaded, fontError] = useFonts({
@@ -83,6 +85,7 @@ export default function App() {
 
 function AppContent() {
   const { width } = useWindowDimensions();
+  const dark = useIsDarkTheme();
   const insets = useSafeAreaInsets();
   const desktop = width >= APP_DESKTOP_BREAKPOINT;
   const [session, setSession] = useState<Session | null>(null);
@@ -273,7 +276,13 @@ function AppContent() {
   const handleAuthenticated = async (nextSession: Session) => {
     invalidateSpoolRequests();
     await writeSession(nextSession);
-    if (Platform.OS === 'android') await syncWidgets(nextSession, [], null);
+    if (Platform.OS === 'android') {
+      await syncWidgets(
+        nextSession,
+        nextSession.demo ? demoSpools : [],
+        nextSession.demo ? Date.now() : null,
+      );
+    }
     setSession(nextSession);
     setView('library');
     setLibraryState(defaultLibraryViewState);
@@ -334,22 +343,27 @@ function AppContent() {
     void savePreferences(next, preferences);
   };
 
-  const handleWeightMemoryChange = (
+  const persistSpoolWeightPreference = async (
     spoolId: number,
     tarePresetId: string,
     extraPresetId: string,
+    reserveWeight: number,
   ) => {
-    setPreferences((current) => {
-      const next = {
-        ...current,
-        spoolWeights: {
-          ...current.spoolWeights,
-          [String(spoolId)]: { tarePresetId, extraPresetId },
-        },
-      };
-      void savePreferences(next, current);
-      return next;
-    });
+    if (!session) throw new Error('登录状态已失效，无法保存料盘设置。');
+    const key = spoolWeightPreferenceKey(sessionOwner(session), spoolId);
+    const spoolWeights = {
+      ...preferences.spoolWeights,
+      [key]: { tarePresetId, extraPresetId, reserveWeight },
+    };
+    delete spoolWeights[String(spoolId)];
+    const next = { ...preferences, spoolWeights };
+    setPreferences(next);
+    try {
+      setPreferences(await savePreferences(next, preferences));
+    } catch (error) {
+      setPreferences(preferences);
+      throw error;
+    }
   };
 
   const handleImportPreferences = async (
@@ -423,6 +437,30 @@ function AppContent() {
     await handleSaveWeight(spool, 0);
   };
 
+  const handleSaveConsumption = async (
+    spool: Spool,
+    remaining: number,
+    reserveWeight: number,
+  ) => {
+    await handleSaveWeight(spool, remaining);
+    const memory =
+      preferences.spoolWeights[
+        spoolWeightPreferenceKey(sessionOwner(session!), spool.id)
+      ] || preferences.spoolWeights[String(spool.id)];
+    try {
+      await persistSpoolWeightPreference(
+        spool.id,
+        memory?.tarePresetId || preferences.defaultTarePresetId,
+        memory?.extraPresetId || preferences.defaultExtraPresetId,
+        reserveWeight,
+      );
+    } catch {
+      throw new Error(
+        '余量已写入云端，但本盘预留重量未能保存。请重新登录后再次设置预留。',
+      );
+    }
+  };
+
   const handleDeleteSpool = async (spool: Spool) => {
     if (!session) throw new Error('登录状态已失效。');
     invalidateSpoolRequests();
@@ -431,15 +469,24 @@ function AppContent() {
       invalidateSpoolRequests();
       setLastSyncedAt(Date.now());
       setSpools((current) => current.filter((item) => item.id !== spool.id));
-      setPreferences((current) => {
-        const key = String(spool.id);
-        if (!(key in current.spoolWeights)) return current;
-        const spoolWeights = { ...current.spoolWeights };
-        delete spoolWeights[key];
-        const next = { ...current, spoolWeights };
-        void savePreferences(next, current);
-        return next;
-      });
+      const scopedKey = spoolWeightPreferenceKey(sessionOwner(session), spool.id);
+      const legacyKey = String(spool.id);
+      if (
+        scopedKey in preferences.spoolWeights ||
+        legacyKey in preferences.spoolWeights
+      ) {
+        const spoolWeights = { ...preferences.spoolWeights };
+        delete spoolWeights[scopedKey];
+        delete spoolWeights[legacyKey];
+        const next = { ...preferences, spoolWeights };
+        setPreferences(next);
+        try {
+          setPreferences(await savePreferences(next, preferences));
+        } catch {
+          setPreferences(preferences);
+          throw new Error('料盘已删除，但本地重量配置清理失败。');
+        }
+      }
     } catch (err) {
       await recoverIfUnauthorized(err);
       throw err;
@@ -502,7 +549,7 @@ function AppContent() {
     return (
       <>
         <LoginScreen onAuthenticated={handleAuthenticated} />
-        <StatusBar style="dark" />
+        <StatusBar style={dark ? 'light' : 'dark'} />
       </>
     );
   }
@@ -523,11 +570,12 @@ function AppContent() {
           : { state: 'idle', label: '尚未同步' };
 
   return (
-    <View style={styles.app}>
+    <View style={styles.appRoot}>
+    <View key={dark ? 'dark' : 'light'} style={styles.app}>
       <LinearGradient
         colors={[
-          'rgba(35,107,85,0.11)',
-          'rgba(35,107,85,0.035)',
+          dark ? 'rgba(136,201,170,0.09)' : 'rgba(35,107,85,0.11)',
+          dark ? 'rgba(136,201,170,0.025)' : 'rgba(35,107,85,0.035)',
           'rgba(35,107,85,0)',
         ]}
         end={{ x: 0.5, y: 1 }}
@@ -604,6 +652,7 @@ function AppContent() {
         </View>
       ) : null}
 
+    </View>
       <SpoolEditorModal
         catalog={catalog}
         forceRfidEdit={forceRfidEdit}
@@ -611,20 +660,23 @@ function AppContent() {
         onClose={() => setSelectedSpool(null)}
         onDelete={handleDeleteSpool}
         onDeplete={handleDepleteSpool}
-        onWeightMemoryChange={handleWeightMemoryChange}
+        onSaveConsumption={handleSaveConsumption}
+        onWeightMemoryChange={persistSpoolWeightPreference}
         onSaveBasic={handleSaveBasic}
         onSaveWeight={handleSaveWeight}
+        preferenceOwner={session ? sessionOwner(session) : ''}
         preferences={preferences}
         presets={presets}
         spool={selectedSpool}
         visible={selectedSpool !== null}
       />
-      <StatusBar style="dark" />
+      <StatusBar style={dark ? 'light' : 'dark'} />
     </View>
   );
 }
 
 function BootScreen() {
+  const dark = useIsDarkTheme();
   return (
     <View style={styles.boot}>
       <View style={styles.bootMark}>
@@ -632,12 +684,15 @@ function BootScreen() {
       </View>
       <Text style={styles.bootTitle}>余量</Text>
       <ActivityIndicator color={colors.primary} size="small" style={styles.bootSpinner} />
-      <StatusBar style="dark" />
+      <StatusBar style={dark ? 'light' : 'dark'} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  appRoot: {
+    flex: 1,
+  },
   app: {
     backgroundColor: colors.background,
     flex: 1,
@@ -668,7 +723,7 @@ const styles = StyleSheet.create({
   },
   bootMark: {
     alignItems: 'center',
-    backgroundColor: colors.primary,
+    backgroundColor: colors.buttonPrimary,
     borderRadius: radii.medium,
     height: 48,
     justifyContent: 'center',

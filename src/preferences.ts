@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 export type SpoolWeightPreference = {
   tarePresetId: string;
   extraPresetId: string;
+  reserveWeight: number;
 };
 
 export type LocalPreset = {
@@ -72,6 +73,21 @@ export const defaultPreferences: AppPreferences = {
   hiddenExtraPresetIds: [],
   spoolWeights: {},
 };
+
+export function spoolWeightPreferenceKey(owner: string, spoolId: number) {
+  return JSON.stringify([owner, spoolId]);
+}
+
+export function getSpoolWeightPreference(
+  preferences: AppPreferences,
+  owner: string,
+  spoolId: number,
+) {
+  return (
+    preferences.spoolWeights[spoolWeightPreferenceKey(owner, spoolId)] ||
+    preferences.spoolWeights[String(spoolId)]
+  );
+}
 
 function unique(values: unknown) {
   return Array.isArray(values)
@@ -160,6 +176,15 @@ export function normalizePreferences(value: unknown): AppPreferences {
                   extraPresetId: extraId(String(
                     (value as SpoolWeightPreference).extraPresetId || '',
                   )),
+                  reserveWeight: Math.max(
+                    0,
+                    Math.min(
+                      20000,
+                      Math.round(
+                        Number((value as SpoolWeightPreference).reserveWeight || 0),
+                      ) || 0,
+                    ),
+                  ),
                 },
               ])
               .filter(

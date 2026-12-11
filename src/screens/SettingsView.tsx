@@ -6,7 +6,6 @@ import {
   Gauge,
   HardDrive,
   Info,
-  ListTree,
   LogOut,
   ShieldCheck,
   TriangleAlert,
@@ -240,7 +239,7 @@ export function SettingsView({
                         accessibilityLabel="强制修改 RFID 字段"
                         onValueChange={onForceRfidEditChange}
                         thumbColor={colors.white}
-                        trackColor={{ false: '#C9CEC8', true: colors.primary }}
+                        trackColor={{ false: colors.controlStrong, true: colors.primary }}
                         value={forceRfidEdit}
                       />
                     }
@@ -496,62 +495,6 @@ function SettingRow({
   );
 }
 
-function TabButton({
-  active,
-  label,
-  onPress,
-}: {
-  active: boolean;
-  label: string;
-  onPress: () => void;
-}) {
-  const [hovered, setHovered] = useState(false);
-  return (
-    <Pressable
-      onHoverIn={() => setHovered(true)}
-      onHoverOut={() => setHovered(false)}
-      onPress={onPress}
-      style={[
-        styles.tab,
-        hovered && !active && styles.tabHover,
-        active && styles.tabActive,
-      ]}
-    >
-      <Text style={[styles.tabText, active && styles.tabTextActive]}>
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-
-function PrimaryButton({
-  icon,
-  label,
-  onPress,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  onPress: () => void;
-}) {
-  const [hovered, setHovered] = useState(false);
-  return (
-    <Pressable
-      accessibilityLabel={label}
-      onHoverIn={() => setHovered(true)}
-      onHoverOut={() => setHovered(false)}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.primaryButton,
-        hovered && styles.primaryButtonHover,
-        pressed && styles.pressed,
-      ]}
-    >
-      {icon}
-      <Text style={styles.primaryButtonText}>{label}</Text>
-    </Pressable>
-  );
-}
-
 function SecondaryButton({
   icon,
   label,
@@ -624,15 +567,6 @@ function StatusTag({
     <View style={[styles.statusTag, error && styles.statusTagError]}>
       {icon}
       <Text style={[styles.statusText, error && styles.statusTextError]}>{label}</Text>
-    </View>
-  );
-}
-
-function TreeLine({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.treeLine}>
-      <Text style={styles.treeLabel}>{label}</Text>
-      <Text style={styles.treeValue}>{value}</Text>
     </View>
   );
 }
@@ -849,11 +783,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   tabActive: {
-    backgroundColor: colors.white,
+    backgroundColor: colors.surfaceElevated,
     ...shadow,
   },
   tabHover: {
-    backgroundColor: 'rgba(255,255,255,0.62)',
+    backgroundColor: colors.glass,
   },
   tabText: {
     color: colors.muted,
@@ -993,7 +927,7 @@ const styles = StyleSheet.create({
   statusTextError: { color: colors.danger },
   primaryButton: {
     alignItems: 'center',
-    backgroundColor: colors.primary,
+    backgroundColor: colors.buttonPrimary,
     borderRadius: radii.control,
     flexDirection: 'row',
     gap: 6,
@@ -1006,11 +940,11 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   primaryButtonHover: {
-    backgroundColor: colors.primaryPressed,
+    backgroundColor: colors.buttonPrimaryPressed,
   },
   secondaryButton: {
     alignItems: 'center',
-    backgroundColor: colors.white,
+    backgroundColor: colors.surfaceElevated,
     borderColor: colors.line,
     borderRadius: radii.control,
     borderWidth: 1,
@@ -1118,7 +1052,7 @@ const styles = StyleSheet.create({
   notice: {
     alignItems: 'center',
     alignSelf: 'center',
-    backgroundColor: 'rgba(255,255,255,0.96)',
+    backgroundColor: colors.glassStrong,
     borderColor: colors.line,
     borderRadius: 12,
     borderWidth: 1,

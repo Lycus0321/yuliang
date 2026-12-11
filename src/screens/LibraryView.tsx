@@ -13,7 +13,6 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
-  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -444,6 +443,7 @@ export function LibraryView({
                           layout={viewMode}
                           onEdit={() => onOpenSpool(spool, 'basic')}
                           onPress={() => onOpenSpool(spool)}
+                          onConsume={() => onOpenSpool(spool, 'consume')}
                           onWeigh={() => onOpenSpool(spool, 'weight')}
                           spool={spool}
                           style={
@@ -637,7 +637,7 @@ const styles = StyleSheet.create({
   },
   search: {
     alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.72)',
+    backgroundColor: colors.glass,
     borderColor: colors.line,
     borderRadius: radii.input,
     borderWidth: 1,
@@ -661,7 +661,7 @@ const styles = StyleSheet.create({
   },
   iconButton: {
     alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.72)',
+    backgroundColor: colors.glass,
     borderColor: colors.line,
     borderRadius: radii.control,
     borderWidth: 1,
@@ -671,7 +671,7 @@ const styles = StyleSheet.create({
   },
   syncButton: {
     alignItems: 'center',
-    backgroundColor: colors.primary,
+    backgroundColor: colors.buttonPrimary,
     borderRadius: radii.control,
     flexDirection: 'row',
     gap: 7,
@@ -679,7 +679,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 15,
   },
   syncButtonPressed: {
-    backgroundColor: colors.primaryPressed,
+    backgroundColor: colors.buttonPrimaryPressed,
   },
   syncText: {
     color: colors.white,
@@ -714,7 +714,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   overview: {
-    backgroundColor: 'rgba(255,255,255,0.9)',
+    backgroundColor: colors.glassStrong,
     borderColor: colors.line,
     borderRadius: radii.medium,
     borderWidth: 1,
@@ -813,7 +813,7 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   chip: {
-    backgroundColor: 'rgba(29,29,31,0.055)',
+    backgroundColor: colors.control,
     borderRadius: 999,
     justifyContent: 'center',
     minHeight: 36,
@@ -826,7 +826,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   chipActive: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.buttonPrimary,
   },
   chipText: {
     color: colors.muted,

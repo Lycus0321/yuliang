@@ -381,7 +381,7 @@ const styles = StyleSheet.create({
   },
   brandMark: {
     alignItems: 'center',
-    backgroundColor: colors.primary,
+    backgroundColor: colors.buttonPrimary,
     borderRadius: radii.small,
     height: 34,
     justifyContent: 'center',
@@ -405,7 +405,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   directDot: {
-    backgroundColor: colors.primary,
+    backgroundColor: colors.buttonPrimary,
     borderRadius: 5,
     height: 6,
     width: 6,
@@ -520,7 +520,7 @@ const styles = StyleSheet.create({
   },
   submit: {
     alignItems: 'center',
-    backgroundColor: colors.primary,
+    backgroundColor: colors.buttonPrimary,
     borderRadius: radii.medium,
     flexDirection: 'row',
     gap: 8,
@@ -529,7 +529,7 @@ const styles = StyleSheet.create({
     minHeight: 52,
   },
   submitPressed: {
-    backgroundColor: colors.primaryPressed,
+    backgroundColor: colors.buttonPrimaryPressed,
   },
   submitDisabled: {
     opacity: 0.65,

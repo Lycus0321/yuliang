@@ -60,6 +60,8 @@ Object.assign(widgetApi, {
   },
 });
 const model = load(path.join(root, 'src/widgets/model.ts'));
+const consumptionModel = load(path.join(root, 'src/consumption.ts'));
+const preferencesModel = load(path.join(root, 'src/preferences.ts'));
 const storage = load(path.join(root, 'src/widgets/storage.ts'));
 const service = load(path.join(root, 'src/widgets/service.android.ts'));
 const { widgetRepresentation } = load(path.join(root, 'src/widgets/FilamentWidget.tsx'));
@@ -91,7 +93,69 @@ for (const height of [56, 74, 110, 180, 280]) {
   assert.equal(flatten(light).filter((item) => item.props.clickAction === 'OPEN_URI').length, 2);
   assert.ok(text(light).includes('812 g'));
   assert.ok(text(light).includes('未装载') || JSON.stringify(light).includes('未装载'));
-  assert.ok(JSON.stringify(clicks(light)).includes('yuliang:///widget-weight?spoolId=101'));
+  assert.ok(JSON.stringify(clicks(light)).includes('yuliang:///widget-weight?spoolId=101&mode=consume'));
+  assert.ok(text(light).includes('81%'), 'percentage visibility at ' + height);
+  assert.equal(text(light).includes('PLA Basic'), height >= 160, 'material visibility at ' + height);
+  if (height >= 160) {
+    const numberOne = flatten(light).find((item) => item.props.text === '1' && item.props.color);
+    const numberThree = flatten(light).find((item) => item.props.text === '3' && item.props.color);
+    assert.equal(numberOne?.props.color, '#F8FAF4');
+    assert.equal(numberThree?.props.color, '#17231C');
+  }
+}
+
+assert.deepEqual(
+  consumptionModel.validateConsumption(800, '60', '1'),
+  { current: 800, consumed: 60, reserved: 1, remaining: 739, error: '' },
+);
+assert.equal(consumptionModel.validateConsumption(50, '60', '1').error.length > 0, true);
+assert.equal(consumptionModel.validateConsumption(100, '0', '0').error.length > 0, true);
+assert.equal(consumptionModel.validateConsumption(100, '10', '200').error.length > 0, true);
+const normalizedPreferences = preferencesModel.normalizePreferences({
+  spoolWeights: { 101: { tarePresetId: 'generic-200', extraPresetId: 'extra-none', reserveWeight: 1 } },
+});
+assert.equal(normalizedPreferences.spoolWeights['101'].reserveWeight, 1);
+const ownerA = JSON.stringify(['china', 'a@example.com', false]);
+const ownerB = JSON.stringify(['china', 'b@example.com', false]);
+assert.notEqual(
+  preferencesModel.spoolWeightPreferenceKey(ownerA, 101),
+  preferencesModel.spoolWeightPreferenceKey(ownerB, 101),
+);
+const scopedPreferences = preferencesModel.normalizePreferences({
+  spoolWeights: {
+    [preferencesModel.spoolWeightPreferenceKey(ownerA, 101)]: {
+      tarePresetId: 'generic-200',
+      extraPresetId: 'extra-none',
+      reserveWeight: 3,
+    },
+  },
+});
+assert.equal(
+  preferencesModel.getSpoolWeightPreference(scopedPreferences, ownerA, 101).reserveWeight,
+  3,
+);
+assert.equal(
+  preferencesModel.getSpoolWeightPreference(scopedPreferences, ownerB, 101),
+  undefined,
+);
+
+const capacitySnapshot = {
+  ...snapshot,
+  spools: snapshot.spools.map((spool) => spool.id === 101 ? { ...spool, totalNetWeight: 2000 }
+    : spool.id === 102 ? { ...spool, totalNetWeight: 2000 } : spool),
+};
+const capacityTree = buildWidgetTree(widgetRepresentation(info, capacitySnapshot, x1.key).light);
+assert.ok(text(capacityTree).includes('41%'));
+assert.ok(text(capacityTree).includes('6%'));
+
+const largeWeightSnapshot = {
+  ...snapshot,
+  spools: snapshot.spools.map((spool) => spool.id === 101 ? { ...spool, netWeight: 10000, totalNetWeight: 10000 } : spool),
+};
+for (const height of [56, 110, 180]) {
+  const tree = buildWidgetTree(widgetRepresentation({ ...info, width: 250, height }, largeWeightSnapshot, x1.key).light);
+  assert.ok(text(tree).includes('10000'));
+  assert.ok(text(tree).includes('100%'));
 }
 for (const state of ['expired', 'offline']) {
   const tree = buildWidgetTree(widgetRepresentation(info, { ...snapshot, state }, x1.key).light);
@@ -180,7 +244,7 @@ releaseAccountLookup.resolve();
 await Promise.all([oldAccountDraw, login]);
 assert.ok(drawn.slice(accountStart).every((render) => {
   const links = flatten(render.light).filter((item) => item.props.clickAction === 'OPEN_URI');
-  return links.length === 1 && links[0].props.clickActionData.uri.endsWith('spoolId=901');
+  return links.length === 1 && links[0].props.clickActionData.uri.includes('spoolId=901');
 }));
 widgetApi.getWidgetInfo = originalLookup;
 

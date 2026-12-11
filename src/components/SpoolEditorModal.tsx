@@ -1,9 +1,13 @@
+"use no memo";
+/* eslint-disable react-hooks/refs, react-hooks/set-state-in-effect -- the editor keeps an explicit saved draft while open */
+
 import {
   Check,
   ChevronDown,
   CircleAlert,
   CircleOff,
   Nfc,
+  PackageMinus,
   Pencil,
   Scale,
   Trash2,
@@ -20,6 +24,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useColorScheme,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -31,8 +36,12 @@ import {
   commonBrands as fallbackCommonBrands,
   filamentCatalog,
 } from '../catalog';
-import type { AppPreferences } from '../preferences';
+import {
+  getSpoolWeightPreference,
+  type AppPreferences,
+} from '../preferences';
 import { setAppBusy } from '../pwa';
+import { validateConsumption } from '../consumption';
 import {
   isColorHidden,
   isTypeHidden,
@@ -58,6 +67,7 @@ type EditorDraft = {
   tareId: string;
   extraId: string;
   gross: string;
+  reserveWeight: string;
 };
 
 const spoolTareFallback = { id: 'generic-200', name: '通用空盘', grams: 200 };
@@ -67,6 +77,7 @@ type Props = {
   spool: Spool | null;
   visible: boolean;
   initialTab?: Tab;
+  preferenceOwner: string;
   forceRfidEdit: boolean;
   catalog: CatalogEntry[];
   presets: CatalogEntry[];
@@ -76,11 +87,17 @@ type Props = {
   onDeplete: (spool: Spool) => Promise<void>;
   onSaveBasic: (spool: Spool, update: SpoolUpdate) => Promise<void>;
   onSaveWeight: (spool: Spool, remaining: number, tare: number) => Promise<void>;
+  onSaveConsumption: (
+    spool: Spool,
+    remaining: number,
+    reserveWeight: number,
+  ) => Promise<void>;
   onWeightMemoryChange: (
     spoolId: number,
     tarePresetId: string,
     extraPresetId: string,
-  ) => void;
+    reserveWeight: number,
+  ) => Promise<void>;
 };
 
 function normalizeColor(value: string) {
@@ -109,6 +126,7 @@ export function SpoolEditorModal({
   spool,
   visible,
   initialTab = 'basic',
+  preferenceOwner,
   forceRfidEdit,
   catalog,
   presets,
@@ -118,9 +136,11 @@ export function SpoolEditorModal({
   onDeplete,
   onSaveBasic,
   onSaveWeight,
+  onSaveConsumption,
   onWeightMemoryChange,
 }: Props) {
   const { width } = useWindowDimensions();
+  const scheme = useColorScheme();
   const insets = useSafeAreaInsets();
   const desktop = width >= 900;
   const [tab, setTab] = useState<Tab>('basic');
@@ -137,6 +157,9 @@ export function SpoolEditorModal({
   const [tareId, setTareId] = useState(spoolTareFallback.id);
   const [extraId, setExtraId] = useState(extraFallback.id);
   const [gross, setGross] = useState('');
+  const [reserveWeight, setReserveWeight] = useState('0');
+  const [consumed, setConsumed] = useState('');
+  const [currentWeight, setCurrentWeight] = useState(0);
   const [saving, setSaving] = useState(false);
   const [actionPending, setActionPending] = useState<'deplete' | 'delete' | null>(null);
   const [pendingAction, setPendingAction] = useState<'deplete' | 'delete' | null>(null);
@@ -172,7 +195,11 @@ export function SpoolEditorModal({
     setExpandedBrands(false);
     setExpandedTypes(false);
     setExpandedColors(false);
-    const memory = preferences.spoolWeights[String(spool.id)];
+    const memory = getSpoolWeightPreference(
+      preferences,
+      preferenceOwner,
+      spool.id,
+    );
     const tarePresets = availableTarePresets(preferences);
     const extraPresets = availableExtraPresets(preferences);
     const filamentBrand = spool.filamentVendor || 'Bambu Lab';
@@ -207,6 +234,10 @@ export function SpoolEditorModal({
       ),
     );
     setGross(initialGross);
+    const savedReserveWeight = String(Math.max(0, Math.round(memory?.reserveWeight || 0)));
+    setReserveWeight(savedReserveWeight);
+    setConsumed('');
+    setCurrentWeight(Math.max(0, Math.round(spool.netWeight || 0)));
     setBaseline({
       name: spool.displayName || '',
       note: spool.note || '',
@@ -217,13 +248,14 @@ export function SpoolEditorModal({
       tareId: savedTare.id,
       extraId: savedExtra.id,
       gross: initialGross,
+      reserveWeight: savedReserveWeight,
     });
     setSaving(false);
     setActionPending(null);
     setPendingAction(null);
     setError('');
     setNotice('');
-  }, [initialTab, spool, visible, preferences]);
+  }, [initialTab, preferenceOwner, spool, visible, preferences]);
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -248,6 +280,13 @@ export function SpoolEditorModal({
   const net = Number.isFinite(grossValue)
     ? Math.max(0, grossValue - tareTotal)
     : 0;
+  const currentRemaining = currentWeight;
+  const reserveValue = reserveWeight ? Number(reserveWeight) : 0;
+  const reserveError =
+    !Number.isFinite(reserveValue) || reserveValue < 0 || reserveValue > 10000
+      ? '本盘预留必须是 0 到 10000 g 的整数。'
+      : '';
+  const consumption = validateConsumption(currentRemaining, consumed, reserveWeight);
   const weightError =
     !gross
       ? '请输入整盘总重。'
@@ -384,10 +423,13 @@ export function SpoolEditorModal({
   const canSave = useMemo(() => {
     if (!spool) return false;
     if (tab === 'weight') {
-      return !weightError;
+      return !weightError && !reserveError;
+    }
+    if (tab === 'consume') {
+      return !consumption.error;
     }
     return Boolean(name.trim() || brand.trim() || type.trim());
-  }, [brand, name, spool, tab, type, weightError]);
+  }, [brand, consumption.error, name, reserveError, spool, tab, type, weightError]);
   const basicDirty = Boolean(
     baseline && (
       name !== baseline.name ||
@@ -402,10 +444,15 @@ export function SpoolEditorModal({
     baseline && (
       tareId !== baseline.tareId ||
       extraId !== baseline.extraId ||
-      gross !== baseline.gross
+      gross !== baseline.gross ||
+      reserveWeight !== baseline.reserveWeight
     ),
   );
-  const dirty = basicDirty || weightDirty;
+  const consumeDirty = Boolean(
+    baseline &&
+      (consumed.trim().length > 0 || reserveWeight !== baseline.reserveWeight),
+  );
+  const dirty = basicDirty || weightDirty || consumeDirty;
   const userNote = removeIdentityPrefix(note);
 
   if (!spool) return null;
@@ -547,12 +594,67 @@ export function SpoolEditorModal({
       const original = savedSpool.current || spool;
       await onSaveWeight(original, net, tare.grams + extra.grams);
       savedSpool.current = { ...original, netWeight: net };
+      setCurrentWeight(net);
       setBaseline((current) => current && { ...current, tareId, extraId, gross });
-      onWeightMemoryChange(spool.id, tare.id, extra.id);
+      try {
+        await onWeightMemoryChange(
+          spool.id,
+          tare.id,
+          extra.id,
+          Math.max(0, Math.round(reserveValue)),
+        );
+      } catch {
+        throw new Error(
+          '重量已写入云端，但本盘重量偏好未能保存。请重新设置。',
+        );
+      }
       if (basicDirty) {
         setTab('basic');
         setDropdown(null);
         setNotice('重量已保存，请继续保存基本信息。');
+      } else {
+        onClose();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '保存失败，请稍后重试。');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveConsumption = async () => {
+    if (saving || actionPending) return;
+    if (consumption.error) {
+      setError(consumption.error);
+      return;
+    }
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const original = savedSpool.current || spool;
+      await onSaveConsumption(
+        original,
+        consumption.remaining,
+        consumption.reserved,
+      );
+      savedSpool.current = { ...original, netWeight: consumption.remaining };
+      setCurrentWeight(consumption.remaining);
+      const nextGross = String(
+        Math.max(0, consumption.remaining + tare.grams + extra.grams),
+      );
+      setGross(nextGross);
+      setReserveWeight(String(consumption.reserved));
+      setConsumed('');
+      setBaseline((current) => current && {
+        ...current,
+        gross: nextGross,
+        reserveWeight: String(consumption.reserved),
+      });
+      if (basicDirty) {
+        setTab('basic');
+        setDropdown(null);
+        setNotice('本次消耗已保存，请继续保存基本信息。');
       } else {
         onClose();
       }
@@ -598,6 +700,7 @@ export function SpoolEditorModal({
       >
         <Pressable onPress={requestClose} style={styles.backdrop} />
         <View
+          key={scheme || 'light'}
           style={[
             styles.dialog,
             desktop ? styles.dialogDesktop : styles.dialogMobile,
@@ -651,7 +754,7 @@ export function SpoolEditorModal({
                 strokeWidth={1.7}
               />
               <Text style={[styles.tabText, tab === 'basic' && styles.tabTextActive]}>
-                基本信息
+                信息
               </Text>
             </Pressable>
             <Pressable
@@ -666,7 +769,22 @@ export function SpoolEditorModal({
                 strokeWidth={1.7}
               />
               <Text style={[styles.tabText, tab === 'weight' && styles.tabTextActive]}>
-                重量
+                称重
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              aria-selected={tab === 'consume'}
+              onPress={() => changeTab('consume')}
+              style={[styles.tab, tab === 'consume' && styles.tabActive]}
+            >
+              <PackageMinus
+                color={tab === 'consume' ? colors.ink : colors.muted}
+                size={16}
+                strokeWidth={1.7}
+              />
+              <Text style={[styles.tabText, tab === 'consume' && styles.tabTextActive]}>
+                记消耗
               </Text>
             </Pressable>
           </View>
@@ -885,7 +1003,7 @@ export function SpoolEditorModal({
                   </Text>
                 ) : null}
               </View>
-            ) : (
+            ) : tab === 'weight' ? (
               <View
                 style={[
                   styles.weightStack,
@@ -979,6 +1097,30 @@ export function SpoolEditorModal({
                   />
                 </View>
 
+                <Field label="本盘预留重量">
+                  <TextInput
+                    accessibilityLabel="本盘预留重量，单位克"
+                    editable={!saving && !actionPending}
+                    keyboardType="number-pad"
+                    maxLength={5}
+                    onChangeText={(value) => {
+                      setReserveWeight(normalizeIntegerInput(value));
+                      setError('');
+                    }}
+                    placeholder="0"
+                    placeholderTextColor={colors.muted}
+                    selectionColor={colors.primary}
+                    style={styles.input}
+                    underlineColorAndroid="transparent"
+                    value={reserveWeight}
+                  />
+                  {reserveError ? (
+                    <Text accessibilityLiveRegion="polite" style={styles.error}>
+                      {reserveError}
+                    </Text>
+                  ) : null}
+                </Field>
+
                 <View style={styles.result}>
                   <View>
                     <Text style={styles.resultLabel}>写回拓竹云</Text>
@@ -989,6 +1131,80 @@ export function SpoolEditorModal({
                     <Text style={styles.resultUnit}>g</Text>
                   </View>
                 </View>
+              </View>
+            ) : (
+              <View style={styles.weightStack}>
+                <View style={styles.weightHero}>
+                  <View>
+                    <Text style={styles.heroLabel}>当前剩余</Text>
+                    {locationText(spool) ? (
+                      <Text style={styles.heroMeta}>{locationText(spool)}</Text>
+                    ) : null}
+                  </View>
+                  <View style={styles.heroValueRow}>
+                    <Text style={styles.heroValue}>{currentRemaining}</Text>
+                    <Text style={styles.heroUnit}>g</Text>
+                  </View>
+                </View>
+
+                <Field label="本次打印消耗">
+                  <TextInput
+                    accessibilityLabel="本次打印消耗，单位克"
+                    editable={!saving && !actionPending}
+                    keyboardType="number-pad"
+                    maxLength={5}
+                    onChangeText={(value) => {
+                      setConsumed(normalizeIntegerInput(value));
+                      setError('');
+                    }}
+                    placeholder="例如 60"
+                    placeholderTextColor={colors.muted}
+                    selectionColor={colors.primary}
+                    style={[styles.input, styles.weightInput]}
+                    underlineColorAndroid="transparent"
+                    value={consumed}
+                  />
+                </Field>
+
+                <Field label="本盘预留重量">
+                  <TextInput
+                    accessibilityLabel="本盘预留重量，单位克"
+                    editable={!saving && !actionPending}
+                    keyboardType="number-pad"
+                    maxLength={5}
+                    onChangeText={(value) => {
+                      setReserveWeight(normalizeIntegerInput(value));
+                      setError('');
+                    }}
+                    placeholder="例如 1"
+                    placeholderTextColor={colors.muted}
+                    selectionColor={colors.primary}
+                    style={styles.input}
+                    underlineColorAndroid="transparent"
+                    value={reserveWeight}
+                  />
+                </Field>
+
+                <Text style={styles.info}>
+                  预留重量只用于本次打印推算，不会写入品牌或类型。每次记录消耗时都会自动扣除。
+                </Text>
+
+                <View style={styles.consumeBreakdown}>
+                  <Text style={styles.consumeFormula}>
+                    {currentRemaining} - {consumption.consumed || 0} - {consumption.reserved || 0} =
+                  </Text>
+                  <View style={styles.resultValueRow}>
+                    <Text style={styles.resultValue}>
+                      {consumption.error ? '—' : consumption.remaining}
+                    </Text>
+                    <Text style={styles.resultUnit}>g</Text>
+                  </View>
+                </View>
+                {consumption.error && consumed ? (
+                  <Text accessibilityLiveRegion="polite" style={styles.error}>
+                    {consumption.error}
+                  </Text>
+                ) : null}
               </View>
             )}
 
@@ -1091,14 +1307,30 @@ export function SpoolEditorModal({
 
           <View style={styles.footer}>
             <Text style={styles.footerNote}>
-              {tab === 'basic' ? '名称和备注始终同时写入' : '保存后立即同步云端'}
+              {tab === 'basic'
+                ? '名称和备注始终同时写入'
+                : tab === 'weight'
+                  ? '保存后立即同步云端'
+                  : '本次消耗与本盘预留会一起保存在本机，余量同步云端'}
             </Text>
             <Pressable
-              accessibilityLabel={tab === 'basic' ? '保存信息' : '保存重量'}
+              accessibilityLabel={
+                tab === 'basic'
+                  ? '保存信息'
+                  : tab === 'weight'
+                    ? '保存重量'
+                    : '保存本次消耗'
+              }
               accessibilityRole="button"
               aria-busy={saving}
               disabled={!canSave || saving || Boolean(actionPending)}
-              onPress={tab === 'basic' ? saveBasic : saveWeight}
+              onPress={
+                tab === 'basic'
+                  ? saveBasic
+                  : tab === 'weight'
+                    ? saveWeight
+                    : saveConsumption
+              }
               style={({ pressed }) => [
                 styles.saveButton,
                 (!canSave || saving) && styles.saveDisabled,
@@ -1111,7 +1343,11 @@ export function SpoolEditorModal({
                 <>
                   <Check color={colors.white} size={18} strokeWidth={2} />
                   <Text style={styles.saveText}>
-                    {tab === 'basic' ? '保存信息' : '保存重量'}
+                    {tab === 'basic'
+                      ? '保存信息'
+                      : tab === 'weight'
+                        ? '保存重量'
+                        : '保存本次消耗'}
                   </Text>
                 </>
               )}
@@ -1306,7 +1542,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.overlay,
   },
   extraSheet: {
-    backgroundColor: colors.white,
+    backgroundColor: colors.surfaceElevated,
     borderColor: colors.line,
     borderRadius: 16,
     borderWidth: 1,
@@ -1342,8 +1578,8 @@ const styles = StyleSheet.create({
   },
   dialog: {
     alignSelf: 'center',
-    backgroundColor: 'rgba(255,255,255,0.94)',
-    borderColor: 'rgba(255,255,255,0.86)',
+    backgroundColor: colors.glassStrong,
+    borderColor: colors.glassBorder,
     borderRadius: 20,
     borderWidth: 1,
     flexDirection: 'column',
@@ -1383,7 +1619,7 @@ const styles = StyleSheet.create({
     width: 42,
   },
   swatchCore: {
-    backgroundColor: 'rgba(255,255,255,0.58)',
+    backgroundColor: colors.controlStrong,
     borderRadius: 999,
     height: 13,
     width: 13,
@@ -1406,7 +1642,7 @@ const styles = StyleSheet.create({
   },
   rfidBadge: {
     alignItems: 'center',
-    backgroundColor: 'rgba(29,29,31,0.055)',
+    backgroundColor: colors.control,
     borderRadius: 999,
     flexDirection: 'row',
     gap: 4,
@@ -1437,7 +1673,7 @@ const styles = StyleSheet.create({
     opacity: 0.62,
   },
   tabs: {
-    backgroundColor: 'rgba(29,29,31,0.055)',
+    backgroundColor: colors.control,
     borderRadius: radii.control,
     flexDirection: 'row',
     flexShrink: 0,
@@ -1456,7 +1692,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
   },
   tabActive: {
-    backgroundColor: colors.white,
+    backgroundColor: colors.surfaceElevated,
     ...shadow,
   },
   tabText: {
@@ -1514,7 +1750,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   input: {
-    backgroundColor: 'rgba(245,245,247,0.74)',
+    backgroundColor: colors.background,
     borderColor: colors.line,
     borderRadius: radii.input,
     borderWidth: 1,
@@ -1527,7 +1763,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   noteInput: {
-    backgroundColor: 'rgba(245,245,247,0.74)',
+    backgroundColor: colors.background,
     borderColor: colors.line,
     borderRadius: radii.input,
     borderWidth: 1,
@@ -1540,7 +1776,7 @@ const styles = StyleSheet.create({
   },
   selectTrigger: {
     alignItems: 'center',
-    backgroundColor: 'rgba(245,245,247,0.74)',
+    backgroundColor: colors.background,
     borderColor: colors.line,
     borderRadius: radii.input,
     borderWidth: 1,
@@ -1583,7 +1819,7 @@ const styles = StyleSheet.create({
     width: 18,
   },
   selectMenu: {
-    backgroundColor: colors.white,
+    backgroundColor: colors.surfaceElevated,
     borderColor: colors.line,
     borderRadius: 12,
     borderWidth: 1,
@@ -1758,6 +1994,22 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginLeft: 3,
   },
+  consumeBreakdown: {
+    alignItems: 'center',
+    backgroundColor: colors.mint,
+    borderRadius: 14,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+  },
+  consumeFormula: {
+    color: colors.primary,
+    flex: 1,
+    fontFamily: 'Inter_500Medium',
+    fontSize: 14,
+    fontVariant: ['tabular-nums'],
+  },
   lifecycleSection: {
     borderTopColor: colors.line,
     borderTopWidth: 1,
@@ -1830,7 +2082,7 @@ const styles = StyleSheet.create({
   },
   cancelButton: {
     alignItems: 'center',
-    backgroundColor: colors.white,
+    backgroundColor: colors.surfaceElevated,
     borderColor: colors.line,
     borderRadius: radii.control,
     borderWidth: 1,
@@ -1845,7 +2097,7 @@ const styles = StyleSheet.create({
   },
   confirmButton: {
     alignItems: 'center',
-    backgroundColor: colors.primary,
+    backgroundColor: colors.buttonPrimary,
     borderRadius: radii.control,
     justifyContent: 'center',
     minHeight: 44,
@@ -1906,7 +2158,7 @@ const styles = StyleSheet.create({
   },
   saveButton: {
     alignItems: 'center',
-    backgroundColor: colors.primary,
+    backgroundColor: colors.buttonPrimary,
     borderRadius: radii.control,
     flexDirection: 'row',
     gap: 7,
@@ -1916,7 +2168,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   savePressed: {
-    backgroundColor: colors.primaryPressed,
+    backgroundColor: colors.buttonPrimaryPressed,
   },
   saveDisabled: {
     opacity: 0.36,

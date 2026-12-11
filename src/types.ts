@@ -54,7 +54,7 @@ export type SpoolUpdate = {
   filamentId?: string;
 };
 
-export type SpoolEditorTab = 'basic' | 'weight';
+export type SpoolEditorTab = 'basic' | 'weight' | 'consume';
 
 export type CatalogEntry = {
   vendor: string;

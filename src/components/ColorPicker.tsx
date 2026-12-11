@@ -1,6 +1,10 @@
+"use no memo";
+/* eslint-disable react-hooks/refs -- PanResponder callbacks require stable refs */
+
 import { LinearGradient } from 'expo-linear-gradient';
 import { Check } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
+
 import {
   PanResponder,
   Pressable,
@@ -448,7 +452,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   input: {
-    backgroundColor: colors.white,
+    backgroundColor: colors.surfaceElevated,
     borderColor: colors.line,
     borderRadius: radii.input,
     borderWidth: 1,

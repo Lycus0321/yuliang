@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/filament_widget_background"
+    android:clipToOutline="true"
+    android:orientation="vertical"
+    android:paddingHorizontal="9dp"
+    android:paddingVertical="6dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="15dp" android:gravity="center_vertical" android:orientation="horizontal">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:fontFamily="sans-serif-medium" android:text="余量" android:textColor="@color/yuliang_primary" android:textSize="10sp" android:textStyle="bold" />
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="7dp" android:layout_weight="1" android:text="X1 Carbon · AMS 1" android:textColor="@color/yuliang_ink" android:textSize="9sp" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+        <TextView android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="2dp" android:layout_weight="1" android:background="#202421" android:gravity="center_vertical" android:paddingHorizontal="5dp" android:text="1  812 g  曜石黑" android:textColor="#F8FAF4" android:textSize="9sp" />
+        <TextView android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="2dp" android:layout_weight="1" android:background="@color/yuliang_surface" android:gravity="center" android:text="2  —" android:textColor="@color/yuliang_muted" android:textSize="9sp" />
+        <TextView android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="2dp" android:layout_weight="1" android:background="#E8A4AE" android:gravity="center_vertical" android:paddingHorizontal="5dp" android:text="3  126 g  樱花粉" android:textColor="#17231C" android:textSize="9sp" />
+        <TextView android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="2dp" android:layout_weight="1" android:background="@color/yuliang_surface" android:gravity="center" android:text="4  —" android:textColor="@color/yuliang_muted" android:textSize="9sp" />
+    </LinearLayout>
+</LinearLayout>
