@@ -83,10 +83,35 @@ export function getSpoolWeightPreference(
   owner: string,
   spoolId: number,
 ) {
-  return (
-    preferences.spoolWeights[spoolWeightPreferenceKey(owner, spoolId)] ||
-    preferences.spoolWeights[String(spoolId)]
-  );
+  // Unscoped legacy records cannot be reliably attributed to an account.
+  return preferences.spoolWeights[spoolWeightPreferenceKey(owner, spoolId)];
+}
+
+// Backups use bare spool IDs only. Never include other accounts or their storage keys.
+export function exportPreferences(prefs: AppPreferences, owner: string): AppPreferences {
+  const spoolWeights: AppPreferences['spoolWeights'] = {};
+  for (const [key, value] of Object.entries(prefs.spoolWeights)) {
+    let parts: unknown;
+    try { parts = JSON.parse(key); } catch { continue; }
+    if (Array.isArray(parts) && parts[0] === owner && Number.isSafeInteger(parts[1])) {
+      spoolWeights[String(parts[1])] = value;
+    }
+  }
+  return { ...prefs, spoolWeights };
+}
+
+// Old numeric IDs carry no ownership information. Only bind after explicit confirmation.
+export function bindSpoolWeights(prefs: AppPreferences, owner: string, ids: number[]) {
+  const spoolWeights = { ...prefs.spoolWeights };
+  for (const id of ids) {
+    const legacy = spoolWeights[String(id)];
+    if (!legacy) continue;
+    const key = spoolWeightPreferenceKey(owner, id);
+    if (spoolWeights[key]) continue;
+    spoolWeights[key] = legacy;
+    delete spoolWeights[String(id)];
+  }
+  return { ...prefs, spoolWeights };
 }
 
 function unique(values: unknown) {
@@ -179,7 +204,7 @@ export function normalizePreferences(value: unknown): AppPreferences {
                   reserveWeight: Math.max(
                     0,
                     Math.min(
-                      20000,
+                      10000,
                       Math.round(
                         Number((value as SpoolWeightPreference).reserveWeight || 0),
                       ) || 0,
@@ -300,12 +325,21 @@ function normalizePresetOverrides(
   );
 }
 
+// Missing is the only state in which defaults are safe to write back.
 async function readStoredPreferences(): Promise<AppPreferences> {
+  let raw: string | null;
   try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    return raw ? normalizePreferences(JSON.parse(raw)) : { ...defaultPreferences };
+    raw = await AsyncStorage.getItem(STORAGE_KEY);
   } catch {
-    return { ...defaultPreferences };
+    throw new Error('本地偏好读取失败，已停止保存，请稍后重试。');
+  }
+  if (raw === null) return { ...defaultPreferences };
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
+    return normalizePreferences(parsed);
+  } catch {
+    throw new Error('本地偏好数据损坏，已保留原数据，请用有效备份完整替换。');
   }
 }
 
@@ -319,15 +353,24 @@ export function subscribePreferences(listener: (preferences: AppPreferences) => 
   return () => { listeners.delete(listener); };
 }
 
-export function updatePreferences(update: (current: AppPreferences) => AppPreferences): Promise<AppPreferences> {
+function enqueuePreferences(prepare: () => Promise<AppPreferences>): Promise<AppPreferences> {
   const operation = saveQueue.then(async () => {
-    const next = normalizePreferences(update(await readStoredPreferences()));
+    const next = normalizePreferences(await prepare());
     await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     listeners.forEach((listener) => listener(next));
     return next;
   });
   saveQueue = operation.then(() => undefined, () => undefined);
   return operation;
+}
+
+export function updatePreferences(update: (current: AppPreferences) => AppPreferences) {
+  return enqueuePreferences(async () => update(await readStoredPreferences()));
+}
+
+// Only a user-confirmed restore can bypass a damaged or unreadable source.
+export function replacePreferences(backup: AppPreferences) {
+  return enqueuePreferences(async () => backup);
 }
 
 export function savePreferences(preferences: AppPreferences, baseline?: AppPreferences): Promise<AppPreferences> {

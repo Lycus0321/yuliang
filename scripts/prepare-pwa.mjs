@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 
-const indexPath = new URL('../dist-web/index.html', import.meta.url);
+const indexPath = new URL('../dist/web/index.html', import.meta.url);
 let html = await readFile(indexPath, 'utf8');
 
 const tags = [

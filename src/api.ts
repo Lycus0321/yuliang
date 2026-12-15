@@ -68,6 +68,7 @@ async function workerRequest(
   options: {
     method?: string;
     body?: Record<string, unknown>;
+    expectedWeight?: number | null;
   } = {},
 ): Promise<Record<string, unknown>> {
   let response: Response;
@@ -78,6 +79,7 @@ async function workerRequest(
       headers: {
         Accept: 'application/json',
         'Content-Type': 'application/json',
+        ...(options.expectedWeight === undefined ? {} : { 'X-Yuliang-Weight': String(options.expectedWeight) }),
       },
       body: options.body ? JSON.stringify(options.body) : undefined,
     });
@@ -477,11 +479,7 @@ export async function updateSpool(
   spool: Spool,
   update: SpoolUpdate,
 ): Promise<Spool> {
-  const body = {
-    id: spool.id,
-    filamentName: spool.filamentName ?? spool.displayName ?? '',
-    ...update,
-  };
+  const body = { id: spool.id, ...update };
   if (directMode) {
     const { response, data } = await directRequest(
       session.region,
@@ -499,7 +497,10 @@ export async function updateSpool(
       );
     }
   } else {
-    await workerRequest('/api/spools', { method: 'PUT', body });
+    await workerRequest('/api/spools', {
+      method: 'PUT', body,
+      expectedWeight: update.netWeight === undefined ? undefined : spool.netWeight ?? null,
+    });
   }
   return { ...spool, ...update };
 }

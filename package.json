@@ -1,6 +1,6 @@
 {
   "name": "filament-app",
-  "version": "1.1.18",
+  "version": "1.1.20",
   "main": "index.ts",
   "dependencies": {
     "@expo-google-fonts/inter": "^0.4.2",
@@ -46,7 +46,8 @@
     "worker:dev": "wrangler dev --config worker/wrangler.jsonc --port 8787",
     "worker:deploy": "wrangler deploy --config worker/wrangler.jsonc",
     "worker:typecheck": "tsc -p worker/tsconfig.json --noEmit",
-    "build:web": "expo export --platform web --output-dir dist-web && node scripts/prepare-pwa.mjs",
+    "build:web": "expo export --platform web --output-dir dist/web && node scripts/prepare-pwa.mjs",
+    "export:android": "expo export --platform android --output-dir dist/android",
     "build:android:preview": "npx eas-cli build --platform android --profile preview",
     "build:ios:preview": "npx eas-cli build --platform ios --profile preview",
     "lint": "expo lint"

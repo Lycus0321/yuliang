@@ -7,7 +7,7 @@
 [![Android](https://img.shields.io/badge/Android-下载%20APK-3DDC84?logo=android&logoColor=white)](https://github.com/Lycus0321/yuliang/releases/tag/android-latest)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Web%20Only-F38020?logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
 
-**当前版本：`1.1.11`　Android：`versionCode 23`**
+**当前版本：`1.1.20`　Android：`versionCode 32`**
 
 <p align="center">
   <img src="./docs/screenshots/library.png" width="300" alt="耗材库">
@@ -50,7 +50,8 @@
 - 支持空盘皮重和其他重量，例如配重环、转接件。
 - 总重、皮重和附加重量仅接受整数克重。
 - 实时校验空值、负数、超重和总重小于皮重的情况。
-- 每个料盘记忆上次使用的皮重和其他重量。
+- 每个料盘按账号记住皮重、其他重量和打印预留。无法确定所属账号的旧版料盘配置保留在导出数据中，需在当前账号下重新选择一次。
+- 记消耗按「当前余量 − 打印消耗 − 本盘预留」计算。保存前重新读取库存，发现余量变化时保留输入并暂停写入，核对后可再保存。
 - 支持标记耗材已用尽或从拓竹云端删除。
 - API 超时、读取失败和保存失败均有明确提示。
 
@@ -101,10 +102,18 @@
 - 首次添加会立即显示可点击的同步入口；打开余量同步后显示耗材数据。
 - 固定显示 1–4 号槽位、料盘颜色、剩余克重与低余量提示，支持系统深浅外观。
 - 点按打印机名称切换打印机或 AMS；每个组件独立记忆选择。
-- 点按料盘进入“快速改重”，复用应用中的皮重及附加重量预设，保存后同步组件。
+- 点按料盘进入“记录本次消耗”，可切换到“整盘称重”，复用应用中的皮重及附加重量预设，保存后同步组件。
 - 支持手动刷新和系统定时刷新（30 分钟，实际时间由系统调度）；离线保留上次数据。
 - 登录过期时提示重新登录，退出账号后清除组件中的料盘数据。
 - 小组件需要重新构建并安装原生 APK；Expo Go 和仅更新 JavaScript 无法新增桌面组件。
+
+### 小米 HyperOS 小部件测试版
+
+生成 Android 工程前设置 `YULIANG_HYPEROS_WIDGET=1`，再运行 `npx expo prebuild --platform android --no-install` 并构建 APK。默认构建保留三个安卓入口；测试版另注册独立进程的「耗材余量」4×2。
+
+登录同步后，在「设置 → 数据管理 → 桌面小部件」请求添加。能否直接添加由桌面决定。卡片在切换 AMS 或收到曝光刷新时只读取本地快照。添加小米组件并同步后，应用会安排联网时每 30 分钟一次的后台同步，实际时间取决于系统调度。退出登录或移除最后一个小米组件会取消任务。
+
+本地安装不会使卡片进入正式的小部件中心。首次发布请按[小米提交审核指南](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=1588)联系平台，应用及小部件需分别审核。后续修改小米组件时按[技术规范](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=1584)递增 `miuiWidgetVersion`，上线后须在后续发行版保持注册。
 
 专项检查：
 
@@ -127,7 +136,8 @@ APP_URL=http://localhost:8081 node scripts/verify-widget-ui.mjs
 
 ### 数据导入导出
 
-- 通过 JSON 输入框手动导出和导入本地偏好。
+- 通过 JSON 输入框手动导出和导入本地偏好。料盘记忆仅导出当前账号的料盘编号及设置，不导出账号邮箱。
+- 在「设置 → 数据管理」确认恢复旧版无账号的料盘偏好，仅绑定当前耗材库中匹配且尚无记忆的料盘。
 - 支持合并导入和完整替换。
 - 合并时按 ID 和内容去重。
 - JSON 不包含 Bambu Token、Cookie 或账号凭证。
@@ -225,7 +235,7 @@ PWA 的登录、会话和拓竹 API 代理依赖 Cloudflare Workers。Android/iO
 | 资源 | 是否必需 | 说明 |
 |---|---|---|
 | Cloudflare Worker | 是 | 提供 `/api/*` 代理并托管 PWA |
-| Workers Static Assets | 是 | 通过 `ASSETS` binding 自动托管 `dist-web` |
+| Workers Static Assets | 是 | 通过 `ASSETS` binding 自动托管 `dist/web` |
 | `SESSION_SECRET` | 是 | 加密 Web 会话 Cookie 的 Worker Secret |
 | Rate Limiting binding | 推荐 | 限制登录、验证码和 TFA 尝试频率 |
 | Custom Domain | 可选 | 使用自己的域名访问 PWA |
@@ -253,6 +263,10 @@ npx wrangler login
       "custom_domain": true
     }
   ],
+  "durable_objects": {
+    "bindings": [{ "name": "SPOOL_WRITES", "class_name": "SpoolWrites" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SpoolWrites"] }],
   "ratelimits": [
     {
       "name": "LOGIN_RATE_LIMITER",
@@ -264,7 +278,7 @@ npx wrangler login
     }
   ],
   "assets": {
-    "directory": "../dist-web",
+    "directory": "../dist/web",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
@@ -278,6 +292,7 @@ npx wrangler login
 - `routes.pattern`：替换为自己的域名。
 - `custom_domain`：域名必须已托管在当前 Cloudflare 账号中，Wrangler 会自动创建对应 DNS 记录。
 - 如果暂时不使用自定义域名，删除整个 `routes` 配置，直接使用 `*.workers.dev` 地址。
+- `SPOOL_WRITES` 用 Durable Object 串行处理同一料盘的 Web 重量写入。部署时保留绑定和迁移配置，同时更新前端和 Worker。原生端仍直连拓竹，跨设备直连或其他客户端写入无法保证原子性。
 - `ASSETS` 由静态资源绑定自动创建，不需要手动创建 KV。
 - `LOGIN_RATE_LIMITER` 对应 Worker 中的限流 binding。如果当前账号或套餐不支持 Rate Limiting binding，可删除整个 `ratelimits` 配置；Worker 会在 binding 不存在时跳过限流，但安全性会下降。
 - `run_worker_first` 确保 `/api/*` 始终进入 Worker，其余请求由静态资源处理。
@@ -364,7 +379,7 @@ gh workflow run android-apk.yml --ref master
 本地验证 Android Bundle：
 
 ```bash
-npx expo export --platform android --output-dir dist-android-next
+npm run export:android
 ```
 
 如需发布到自己的仓库，请同步修改：
@@ -377,9 +392,11 @@ npx expo export --platform android --output-dir dist-android-next
 ```bash
 npx tsc --noEmit
 npm run worker:typecheck
+node scripts/verify-weight-concurrency.mjs
+node scripts/verify-preferences.mjs
 npx expo-doctor
 npm run build:web
-npx expo export --platform android --output-dir dist-android-next
+npm run export:android
 ```
 
 Playwright 回归脚本覆盖：
@@ -404,6 +421,7 @@ node scripts/verify-unified-management.mjs
 node scripts/verify-tare-mapping.mjs
 node scripts/verify-linkage.mjs
 node scripts/verify-review-regressions.mjs
+node scripts/verify-save-integrity.mjs
 ```
 
 ## 项目结构
@@ -411,7 +429,17 @@ node scripts/verify-review-regressions.mjs
 ```text
 yuliang/
 ├── .github/workflows/     GitHub Actions Android 构建
+├── artifacts/             本地产物，Git 忽略
+│   ├── archive/           历史截图和构建归档
+│   ├── logs/              本地日志
+│   └── screenshots/       Playwright 截图，按功能分组
 ├── assets/                应用图标和启动图
+├── dist/                  当前构建，Git 忽略
+│   ├── web/               PWA 与 Worker 静态资源
+│   └── android/           Android 验证包（JS 与资源）
+├── docs/screenshots/      README 使用的正式截图
+├── plugins/               Expo 配置插件与原生小组件
+├── prototype/             界面原型
 ├── public/                PWA Manifest、Service Worker 和图标
 ├── scripts/               Playwright 验证与 PWA 构建脚本
 ├── src/

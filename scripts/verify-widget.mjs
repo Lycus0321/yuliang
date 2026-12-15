@@ -10,6 +10,8 @@ const root = path.resolve(import.meta.dirname, '..');
 const cache = new Map();
 const memory = new Map();
 const drawn = [];
+const miSnapshots = [];
+const nativeModules = { MiWidgetSnapshot: { publish: async (json) => miSnapshots.push(json) } };
 let session = { region: 'china', email: 'widget@example.com', token: 'test-token' };
 let fetchSpools;
 let requestedSession;
@@ -27,7 +29,7 @@ function load(filename) {
   cache.set(file, module);
   const localRequire = (specifier) => {
     if (specifier === 'react-native-android-widget') return widgetApi;
-    if (specifier === 'react-native') return { Image: { resolveAssetSource: () => null } };
+    if (specifier === 'react-native') return { NativeModules: nativeModules, Image: { resolveAssetSource: () => null } };
     if (specifier === '@react-native-async-storage/async-storage') return {
       getItem: async (key) => memory.get(key) ?? null,
       setItem: async (key, value) => { memory.set(key, value); },
@@ -84,6 +86,11 @@ assert.equal(model.spoolColor({ color: 'FF00AAFF' }), '#FF00AA');
 
 await service.syncWidgets(session, demoSpools, Date.now());
 const snapshot = await storage.readWidgetSnapshot(session);
+const nativeSnapshot = JSON.parse(miSnapshots.at(-1));
+const nativeX1 = nativeSnapshot.groups.find((group) => group.key === x1.key);
+assert.deepEqual(nativeX1.slots.map((slot) => slot?.id ?? null), [101, null, 102, null]);
+assert.equal(nativeX1.slots[0].weight, 812);
+assert.ok(!miSnapshots.at(-1).includes(session.email) && !miSnapshots.at(-1).includes(session.token));
 for (const height of [56, 74, 110, 180, 280]) {
   const representation = widgetRepresentation({ ...info, height }, snapshot, x1.key);
   const light = buildWidgetTree(representation.light);
@@ -121,6 +128,9 @@ assert.notEqual(
   preferencesModel.spoolWeightPreferenceKey(ownerA, 101),
   preferencesModel.spoolWeightPreferenceKey(ownerB, 101),
 );
+for (const owner of [ownerA, ownerB]) {
+  assert.equal(preferencesModel.getSpoolWeightPreference(normalizedPreferences, owner, 101), undefined);
+}
 const scopedPreferences = preferencesModel.normalizePreferences({
   spoolWeights: {
     [preferencesModel.spoolWeightPreferenceKey(ownerA, 101)]: {
@@ -181,6 +191,7 @@ assert.equal((await storage.readWidgetSnapshot(session)).spools.length, demoSpoo
 fetchSpools = async () => { throw new BambuApiError('expired', 401); };
 await widgetTaskHandler(props);
 assert.equal((await storage.readWidgetSnapshot(session)).state, 'expired');
+assert.equal(miSnapshots.at(-1), null);
 assert.equal((await storage.readWidgetSnapshot(session)).spools.length, 0);
 
 const previousSession = session;
@@ -261,6 +272,7 @@ releasedWrite.resolve();
 await blockingWrite;
 assert.equal(await staleWrite, false);
 await logout;
+assert.equal(miSnapshots.at(-1), null);
 assert.equal(memory.has('yuliang-widget-snapshot-v1'), false);
 assert.ok(!hasSpoolLinks(drawn.at(-1)));
 
@@ -316,6 +328,28 @@ assert.ok(text(directDraws.at(-1)).includes('登录'));
 assert.ok(!flatten(directDraws.at(-1)).some((item) => item.props.clickAction === 'OPEN_URI'));
 widgetApi.getWidgetInfo = originalLookup;
 
+// Xiaomi-only installs schedule a cloud sync without drawing Android RemoteViews via JS.
+session = previousSession;
+installedWidgets = [];
+const miTask = { widgetInfo: { widgetName: 'MiFilamentWidget' }, widgetAction: 'WIDGET_UPDATE',
+  renderWidget: () => assert.fail('Xiaomi must use native rendering') };
+fetchSpools = async () => [{ ...demoSpools[0], netWeight: 639 }];
+await widgetTaskHandler(miTask);
+assert.equal(JSON.parse(miSnapshots.at(-1)).groups[0].slots[0].weight, 639);
+const previousPublish = nativeModules.MiWidgetSnapshot.publish;
+const warn = console.warn;
+try {
+  nativeModules.MiWidgetSnapshot.publish = async () => { throw new Error('mock disk full'); };
+  console.warn = () => {};
+  assert.equal(await service.syncWidgets(session, demoSpools, Date.now()), false);
+  installedWidgets = [info];
+  const before = drawn.length;
+  assert.equal(await service.syncWidgets(session, demoSpools, Date.now()), false);
+  assert.equal(drawn.length, before + 1);
+} finally {
+  nativeModules.MiWidgetSnapshot.publish = previousPublish;
+  console.warn = warn;
+}
 const widgetConfig = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8')).expo.plugins.find((entry) => Array.isArray(entry) && entry[0] === 'react-native-android-widget')[1].widgets;
 assert.deepEqual(widgetConfig.map((widget) => widget.name), [...model.WIDGET_NAMES]);
 assert.deepEqual(widgetConfig.map((widget) => [widget.targetCellWidth, widget.targetCellHeight]), [[4, 3], [4, 2], [4, 1]]);

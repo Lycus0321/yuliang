@@ -11,6 +11,9 @@ dist-android/
 dist-android-*/
 web-build/
 expo-env.d.ts
+
+# Local screenshots, logs and archives
+/artifacts/
 artifacts-*.png
 
 # Native

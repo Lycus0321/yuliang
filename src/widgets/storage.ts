@@ -1,6 +1,20 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Session } from '../types';
-import { sessionOwner, type WidgetSnapshot } from './model';
+import { NativeModules } from 'react-native';
+import { groupAmsSpools, sessionOwner, spoolColor, spoolName, type WidgetSnapshot } from './model';
+
+// The Xiaomi process runs without React Native. Never copy credentials or the full inventory.
+async function publishMiWidget(snapshot: WidgetSnapshot | null) {
+  const widget = NativeModules?.MiWidgetSnapshot;
+  if (!widget) return;
+  if (!snapshot || snapshot.state === 'expired' || snapshot.updatedAt === null) return widget.publish(null);
+  const groups = groupAmsSpools(snapshot.spools).map(({ key, label, slots }) => ({
+    key, label, slots: slots.map((spool) => spool && ({
+      id: spool.id, name: spoolName(spool), color: spoolColor(spool), weight: spool.netWeight,
+    })),
+  }));
+  return widget.publish(JSON.stringify({ groups, updatedAt: snapshot.updatedAt, state: snapshot.state }));
+}
 
 const SNAPSHOT_KEY = 'yuliang-widget-snapshot-v1';
 const selectionKey = (id: number) => `yuliang-widget-device-${id}`;
@@ -18,13 +32,23 @@ export async function readWidgetSnapshot(session: Session): Promise<WidgetSnapsh
   }
 }
 
-export function writeWidgetSnapshot(snapshot: WidgetSnapshot | null, canWrite: () => Promise<boolean>): Promise<boolean> {
+export function writeWidgetSnapshot(snapshot: WidgetSnapshot | null, canWrite: () => Promise<boolean>) {
   const operation = queue.catch(() => undefined).then(async () => {
     // Validate inside the queue, after any earlier cache write has completed.
-    if (!await canWrite()) return false;
-    if (snapshot) await AsyncStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snapshot));
-    else await AsyncStorage.removeItem(SNAPSHOT_KEY);
-    return true;
+    if (!await canWrite()) return 'skipped' as const;
+    let published = true;
+    try {
+      if (snapshot) await AsyncStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snapshot));
+      else await AsyncStorage.removeItem(SNAPSHOT_KEY);
+    } finally {
+      try {
+        await publishMiWidget(await canWrite() ? snapshot : null);
+      } catch (error) {
+        published = false;
+        console.warn('小米小部件同步失败', error);
+      }
+    }
+    return published ? 'synced' as const : 'mi-failed' as const;
   });
   queue = operation;
   return operation;

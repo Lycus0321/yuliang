@@ -10,6 +10,7 @@ const compiled = ts.transpileModule(source, {
 }).outputText;
 const module = { exports: {} };
 const memory = new Map();
+let failRead = false;
 let beforeWrite = async () => {};
 vm.runInNewContext(compiled, {
   module,
@@ -17,7 +18,10 @@ vm.runInNewContext(compiled, {
   require: (name) => {
     assert.equal(name, '@react-native-async-storage/async-storage');
     return {
-      getItem: async (key) => memory.get(key) ?? null,
+      getItem: async (key) => {
+        if (failRead) throw new Error('read error');
+        return memory.get(key) ?? null;
+      },
       setItem: async (key, value) => { await beforeWrite(); memory.set(key, value); },
     };
   },
@@ -48,7 +52,7 @@ assert.equal(merged.defaultTarePresetId, 'tare-a');
 assert.equal(merged.defaultExtraPresetId, 'extra-a');
 assert.equal(merged.typeTareDefaults['SUNLU/PLA+'], 'tare-a');
 assert.deepEqual(merged.spoolWeights['101'], {
-  tarePresetId: 'tare-a', extraPresetId: 'extra-a',
+  tarePresetId: 'tare-a', extraPresetId: 'extra-a', reserveWeight: 0,
 });
 assert.equal(merged.customTarePresets.find((item) => item.id === merged.defaultTarePresetId).grams, 250);
 
@@ -86,7 +90,7 @@ console.log('PREFERENCES_REFERENCES: PASS');
 const baseline = await loadPreferences();
 let mainPagePreferences = baseline;
 const unsubscribe = subscribePreferences((next) => { mainPagePreferences = next; });
-const weightMemory = { tarePresetId: 'generic-200', extraPresetId: 'extra-20' };
+const weightMemory = { tarePresetId: 'generic-200', extraPresetId: 'extra-20', reserveWeight: 2 };
 // Queue both operations before either completes, as when returning to an already mounted main page.
 await Promise.all([
   updatePreferences((latest) => ({ ...latest, spoolWeights: { ...latest.spoolWeights, '101': weightMemory } })),
@@ -133,3 +137,32 @@ await savePreferences(baseline);
 assert.deepEqual(plain((await loadPreferences()).spoolWeights), {});
 assert.equal(mainPagePreferences, lastNotified);
 console.log('PREFERENCES_CONCURRENT_SAVES: PASS');
+
+const { bindSpoolWeights, exportPreferences, replacePreferences, spoolWeightPreferenceKey } = module.exports;
+const owner = 'owner@example.com';
+const scoped = spoolWeightPreferenceKey(owner, 101);
+const other = spoolWeightPreferenceKey('other@example.com', 101);
+const sourcePrefs = normalizePreferences({ customBrands: ['brand'], customTarePresets: [tare],
+  spoolWeights: { 101: weightMemory, 102: weightMemory, [other]: weightMemory } });
+const restored = bindSpoolWeights(sourcePrefs, owner, [101]);
+assert.equal(restored.spoolWeights['101'], undefined);
+assert.deepEqual(plain(restored.spoolWeights[scoped]), weightMemory);
+assert.ok(restored.spoolWeights['102'] && restored.spoolWeights[other]);
+const backup = exportPreferences(restored, owner);
+assert.equal(JSON.stringify(backup).includes('@example.com'), false);
+assert.deepEqual(plain(backup.spoolWeights), { 101: weightMemory });
+await savePreferences(restored);
+const [storageKey] = memory.keys();
+const original = memory.get(storageKey);
+failRead = true;
+await assert.rejects(savePreferences({ ...restored, forceRfidEdit: true }, restored), /读取失败/);
+assert.equal(memory.get(storageKey), original);
+failRead = false;
+for (const invalid of ['{', 'null', '[]', '']) {
+  memory.set(storageKey, invalid);
+  await assert.rejects(updatePreferences((value) => value), /损坏/);
+  assert.equal(memory.get(storageKey), invalid);
+}
+await replacePreferences(restored);
+assert.equal(memory.get(storageKey), original);
+console.log('PREFERENCES_RECOVERY: PASS');

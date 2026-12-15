@@ -3,7 +3,7 @@
     "name": "余量",
     "slug": "filament-scale",
     "scheme": "yuliang",
-    "version": "1.1.18",
+    "version": "1.1.20",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -22,7 +22,7 @@
       },
       "package": "com.yuliang.filament",
       "softwareKeyboardLayoutMode": "resize",
-      "versionCode": 30,
+      "versionCode": 32,
       "predictiveBackGestureEnabled": false
     },
     "web": {

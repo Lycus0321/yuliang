@@ -4,8 +4,10 @@ import { ArrowLeft, Check, CheckCircle2, ChevronDown, CircleAlert, PackageMinus,
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text as NativeText, TextInput, useColorScheme, View, type TextProps } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BambuApiError, getSpools, updateSpool } from '../api';
-import { validateConsumption } from '../consumption';
+import { BambuApiError, getSpools } from '../api';
+import { validateReserve, StockChangedError, validateConsumption, validateWeight } from '../consumption';
+import { confirmWeightDraft } from '../confirm';
+import { saveSpoolWeight, UnverifiedWeightError } from '../saveSpoolWeight';
 import { demoSpools } from '../demo';
 import {
   defaultPreferences,
@@ -18,7 +20,7 @@ import {
 import { availableExtraPresets, availableTarePresets, findTarePresetForFilament } from '../preferencesCatalog';
 import { readSession } from '../storage';
 import type { Session, Spool } from '../types';
-import { sessionOwner, spoolColor, spoolLocation, spoolName, validateWeight } from '../widgets/model';
+import { sessionOwner, spoolColor, spoolLocation, spoolName } from '../widgets/model';
 import { syncWidgets } from '../widgets/service';
 import { readWidgetSnapshot } from '../widgets/storage';
 
@@ -60,6 +62,10 @@ function WidgetWeightEditor({ spoolId, initialMode }: { spoolId: number; initial
   const [widgetSynced, setWidgetSynced] = useState(false);
   const [preferenceSaved, setPreferenceSaved] = useState(true);
   const savingRef = useRef(false);
+  const draftOwner = useRef<string | null>(null);
+  const edits = useRef({ gross: false, reserve: false, presets: false, consumed: false });
+  const initialGross = useRef('');
+  const draftStock = useRef<number | undefined>(undefined);
   const tares = availableTarePresets(preferences);
   const extras = availableExtraPresets(preferences);
   const tare = tares.find((item) => item.id === tareId) || { id: 'generic-200', name: '通用空盘', grams: 200 };
@@ -67,11 +73,7 @@ function WidgetWeightEditor({ spoolId, initialMode }: { spoolId: number; initial
   const result = validateWeight(gross, tare.grams, extra.grams);
   const currentNet = Math.max(0, Math.round(spool?.netWeight || 0));
   const consumption = validateConsumption(currentNet, consumed, reserveWeight);
-  const reserveNumber = reserveWeight ? Number(reserveWeight) : 0;
-  const reserveError =
-    !Number.isFinite(reserveNumber) || reserveNumber < 0 || reserveNumber > 10000
-      ? '本盘预留必须是 0 到 10000 g 的整数。'
-      : '';
+  const { grams: reserveNumber, error: reserveError } = validateReserve(reserveWeight);
 
   useEffect(() => {
     let active = true;
@@ -81,8 +83,13 @@ function WidgetWeightEditor({ spoolId, initialMode }: { spoolId: number; initial
       if (!Number.isSafeInteger(spoolId)) throw new Error('料盘链接无效，请从桌面小组件重新打开。');
       const [stored, prefs] = await Promise.all([readSession(), loadPreferences()]);
       if (!isCurrent()) return;
-      setLoading(true); setSaved(null); setError(''); setExpired(false); setSpool(null); setWidgetSynced(false); setPreferenceSaved(true); setDropdown(null);
-      if (!stored) { setExpired(true); return; }
+      setSaved(null); setError(''); setExpired(false); setSpool(null); setWidgetSynced(false); setPreferenceSaved(true); setDropdown(null);
+      if (!stored) { draftOwner.current = null; setExpired(true); return; }
+      const owner = sessionOwner(stored);
+      if (draftOwner.current !== owner) {
+        draftOwner.current = owner;
+        edits.current = { gross: false, reserve: false, presets: false, consumed: false };
+      }
       setSession(stored);
       const cached = await readWidgetSnapshot(stored);
       let spools: Spool[];
@@ -93,6 +100,7 @@ function WidgetWeightEditor({ spoolId, initialMode }: { spoolId: number; initial
       } catch (err) {
         if (err instanceof BambuApiError && err.status === 401) {
           if (!isCurrent()) return;
+          draftOwner.current = null;
           setExpired(true);
           await syncWidgets(stored, [], null, 'expired');
           return;
@@ -116,14 +124,27 @@ function WidgetWeightEditor({ spoolId, initialMode }: { spoolId: number; initial
         || availableTares[0] || { id: 'generic-200', grams: 200 };
       const selectedExtra = availableExtras.find((item) => item.id === (savedMemory?.extraPresetId || prefs.defaultExtraPresetId))
         || availableExtras[0] || { id: 'extra-none', grams: 0 };
-      setPreferences(prefs); setSpool(selected); setTareId(selectedTare.id); setExtraId(selectedExtra.id);
-      setGross(String(Math.round((selected.netWeight || 0) + selectedTare.grams + selectedExtra.grams)));
-      setReserveWeight(String(Math.max(0, Math.round(savedMemory?.reserveWeight || 0))));
-      setConsumed('');
+      setSpool(selected);
+      const dirty = edits.current;
+      if (!dirty.gross && !dirty.presets && !dirty.consumed && !dirty.reserve) {
+        draftStock.current = selected.netWeight;
+      } else if (draftStock.current !== selected.netWeight) {
+        setError('后台期间余量已变化。已保留输入，请核对是否已记录。');
+      }
+      if (!dirty.presets && !dirty.gross) {
+        setPreferences(prefs);
+        setTareId(selectedTare.id);
+        setExtraId(selectedExtra.id);
+        initialGross.current = String(Math.round((selected.netWeight || 0) + selectedTare.grams + selectedExtra.grams));
+        setGross(initialGross.current);
+      }
+      if (!dirty.reserve) setReserveWeight(String(Math.max(0, Math.round(savedMemory?.reserveWeight || 0))));
+      if (!dirty.consumed) setConsumed('');
     };
     const reload = () => {
       // A save can finish while the app is in the background; keep that operation intact.
       if (savingRef.current) return;
+      setLoading(true);
       const version = ++loadVersion;
       const isCurrent = () => active && version === loadVersion;
       void load(isCurrent)
@@ -161,18 +182,23 @@ function WidgetWeightEditor({ spoolId, initialMode }: { spoolId: number; initial
     if (savingRef.current || activeError || !spool || !session) return;
     savingRef.current = true; setSaving(true); setError(''); setDropdown(null); Keyboard.dismiss();
     const reserve = reserveNumber;
-    const net = mode === 'consume' ? consumption.remaining : result.net;
     try {
+      if ((mode === 'consume' ? edits.current.gross : consumed.trim()) && !await confirmWeightDraft(mode)) return;
+      if (draftStock.current !== spool.netWeight) {
+        throw new StockChangedError(spool, draftStock.current ?? 0, spool.netWeight ?? 0);
+      }
       const active = await readSession();
       if (!active || active.token !== session.token || sessionOwner(active) !== sessionOwner(session)) {
         setExpired(true); return;
       }
-      const cached = await readWidgetSnapshot(session);
-      const currentSpools = session.demo ? cached?.spools || demoSpools : await getSpools(session);
-      const current = currentSpools.find((item) => item.id === spool.id);
-      if (!current) throw new Error('该料盘已移除，无法保存。请刷新桌面小组件。');
-      if (!session.demo) await updateSpool(session, current, { netWeight: net });
-      const nextSpools = currentSpools.map((item) => item.id === spool.id ? { ...item, netWeight: net } : item);
+      const { spool: current, spools: nextSpools } = await saveSpoolWeight(
+        session, spool, mode === 'consume' ? consumption : result.net,
+        async () => (await readWidgetSnapshot(session))?.spools ?? demoSpools,
+      );
+      const net = current.netWeight!;
+      draftStock.current = net;
+      edits.current = { gross: false, reserve: false, presets: false, consumed: false };
+      initialGross.current = String(net + tare.grams + extra.grams);
       // This timestamp is recorded by the save button handler, after the cloud write.
       // eslint-disable-next-line react-hooks/purity
       const synced = await syncWidgets(session, nextSpools, Date.now());
@@ -188,7 +214,6 @@ function WidgetWeightEditor({ spoolId, initialMode }: { spoolId: number; initial
               reserveWeight: reserve,
             },
           };
-          delete spoolWeights[String(spool.id)];
           return { ...latest, spoolWeights };
         });
         setPreferences(next);
@@ -200,6 +225,16 @@ function WidgetWeightEditor({ spoolId, initialMode }: { spoolId: number; initial
     } catch (err) {
       if (err instanceof BambuApiError && err.status === 401) {
         setExpired(true); await syncWidgets(session, [], null, 'expired');
+      } else if (err instanceof StockChangedError) {
+        draftStock.current = err.spool.netWeight;
+        setSpool(err.spool);
+        if (!edits.current.gross && !edits.current.presets) {
+          initialGross.current = String(Math.round(err.spool.netWeight ?? 0) + tare.grams + extra.grams);
+          setGross(initialGross.current);
+        }
+        setError(err.message);
+      } else if (err instanceof UnverifiedWeightError) {
+        setError(err.message);
       } else setError(`${err instanceof Error ? err.message : '保存失败'} 输入已保留，请重试。`);
     } finally { savingRef.current = false; setSaving(false); }
   };
@@ -231,7 +266,7 @@ function WidgetWeightEditor({ spoolId, initialMode }: { spoolId: number; initial
                 ? '余量已保存，但本盘预留未能保存'
                 : widgetSynced
                   ? '桌面小组件已同步'
-                  : '余量已保存，请在桌面刷新小组件'}
+                  : '余量已保存，桌面组件同步失败，请回到耗材库刷新'}
             </Text>
           </View>
           <ActionButton label="返回桌面" onPress={leave} palette={p} />
@@ -245,11 +280,11 @@ function WidgetWeightEditor({ spoolId, initialMode }: { spoolId: number; initial
                 <Text style={[styles.location, { color: p.muted }]}>{spool.filamentVendor || 'Bambu Lab'} · {spool.filamentName || spool.filamentType || '耗材'}</Text></View>
             </View>
             <View accessibilityRole="tablist" style={[styles.modeTabs, { backgroundColor: p.soft, borderColor: p.line }]}>
-              <Pressable accessibilityRole="tab" accessibilityState={{ selected: mode === 'consume' }} onPress={() => { setMode('consume'); setError(''); Keyboard.dismiss(); }} style={[styles.modeTab, mode === 'consume' && { backgroundColor: p.surface }]}>
+              <Pressable accessibilityRole="tab" disabled={saving} accessibilityState={{ selected: mode === 'consume' }} onPress={() => { setMode('consume'); setError(''); Keyboard.dismiss(); }} style={[styles.modeTab, mode === 'consume' && { backgroundColor: p.surface }]}>
                 <PackageMinus size={16} color={mode === 'consume' ? p.green : p.muted} />
                 <Text style={{ color: mode === 'consume' ? p.ink : p.muted, fontSize: 12, fontWeight: '600' }}>按消耗推算</Text>
               </Pressable>
-              <Pressable accessibilityRole="tab" accessibilityState={{ selected: mode === 'weight' }} onPress={() => { setMode('weight'); setError(''); Keyboard.dismiss(); }} style={[styles.modeTab, mode === 'weight' && { backgroundColor: p.surface }]}>
+              <Pressable accessibilityRole="tab" disabled={saving} accessibilityState={{ selected: mode === 'weight' }} onPress={() => { setMode('weight'); setError(''); Keyboard.dismiss(); }} style={[styles.modeTab, mode === 'weight' && { backgroundColor: p.surface }]}>
                 <Scale size={16} color={mode === 'weight' ? p.green : p.muted} />
                 <Text style={{ color: mode === 'weight' ? p.ink : p.muted, fontSize: 12, fontWeight: '600' }}>整盘称重</Text>
               </Pressable>
@@ -262,12 +297,12 @@ function WidgetWeightEditor({ spoolId, initialMode }: { spoolId: number; initial
               </View>
               <Text style={[styles.label, { color: p.muted }]}>本次打印消耗</Text>
               <View style={[styles.weightEntry, { borderBottomColor: p.green }]}>
-                <TextInput autoFocus accessibilityLabel="本次打印消耗，单位克" value={consumed} onChangeText={(value) => { setConsumed(value.replace(/\D/g, '').slice(0, 5)); setError(''); }} keyboardType="number-pad" selectTextOnFocus maxLength={5} editable={!saving} placeholder="例如 60" placeholderTextColor={p.muted} style={[styles.input, { color: p.ink }]} selectionColor={p.green} />
+                <TextInput autoFocus accessibilityLabel="本次打印消耗，单位克" value={consumed} onChangeText={(value) => { edits.current.consumed = value.length > 0; setConsumed(value); setError(''); }} keyboardType="number-pad" selectTextOnFocus editable={!saving} placeholder="例如 60" placeholderTextColor={p.muted} style={[styles.input, { color: p.ink }]} selectionColor={p.green} />
                 <Text style={[styles.unit, { color: p.muted }]}>g</Text>
               </View>
               <Text style={[styles.fieldLabel, { color: p.muted, marginTop: 22 }]}>本盘预留重量</Text>
               <View style={[styles.inlineInput, { backgroundColor: p.soft, borderColor: p.line }]}>
-                <TextInput accessibilityLabel="本盘预留重量，单位克" value={reserveWeight} onChangeText={(value) => { setReserveWeight(value.replace(/\D/g, '').slice(0, 5)); setError(''); }} keyboardType="number-pad" maxLength={5} editable={!saving} style={[styles.inlineInputText, { color: p.ink }]} selectionColor={p.green} placeholder="0" placeholderTextColor={p.muted} />
+                <TextInput accessibilityLabel="本盘预留重量，单位克" value={reserveWeight} onChangeText={(value) => { edits.current.reserve = true; setReserveWeight(value); setError(''); }} keyboardType="number-pad" editable={!saving} style={[styles.inlineInputText, { color: p.ink }]} selectionColor={p.green} placeholder="0" placeholderTextColor={p.muted} />
                 <Text style={{ color: p.muted }}>g</Text>
               </View>
               <Text style={[styles.help, { color: p.muted }]}>每次记录都会扣除本盘预留；它只保存在本机，不与品牌或型号关联。</Text>
@@ -275,7 +310,7 @@ function WidgetWeightEditor({ spoolId, initialMode }: { spoolId: number; initial
             </> : <>
               <Text style={[styles.label, { color: p.muted }]}>整盘总重</Text>
               <View style={[styles.weightEntry, { borderBottomColor: p.green }]}>
-                <TextInput autoFocus accessibilityLabel="整盘总重，单位克" value={gross} onChangeText={(value) => { setGross(value); setError(''); }} keyboardType="number-pad" selectTextOnFocus maxLength={5} editable={!saving} style={[styles.input, { color: p.ink }]} selectionColor={p.green} />
+                <TextInput autoFocus accessibilityLabel="整盘总重，单位克" value={gross} onChangeText={(value) => { edits.current.gross = value !== initialGross.current; setGross(value); setError(''); }} keyboardType="number-pad" selectTextOnFocus editable={!saving} style={[styles.input, { color: p.ink }]} selectionColor={p.green} />
                 <Text style={[styles.unit, { color: p.muted }]}>g</Text>
               </View>
               <Text style={[styles.help, { color: p.muted }]}>当前余量 {currentNet} g</Text>
@@ -289,11 +324,11 @@ function WidgetWeightEditor({ spoolId, initialMode }: { spoolId: number; initial
                 })}
               </View>
               {dropdown ? <View style={[styles.options, { backgroundColor: p.soft, borderColor: p.line }]}>
-                {(dropdown === 'tare' ? tares : extras).map((option) => <Pressable key={option.id} accessibilityRole="button" onPress={() => { if (dropdown === 'tare') setTareId(option.id); else setExtraId(option.id); setDropdown(null); setError(''); }} style={styles.option}><Text style={{ color: p.ink, flex: 1 }}>{option.name}</Text><Text style={{ color: p.muted }}>{option.grams} g</Text></Pressable>)}
+                {(dropdown === 'tare' ? tares : extras).map((option) => <Pressable key={option.id} accessibilityRole="button" onPress={() => { edits.current.presets = true; if (dropdown === 'tare') setTareId(option.id); else setExtraId(option.id); setDropdown(null); setError(''); }} style={styles.option}><Text style={{ color: p.ink, flex: 1 }}>{option.name}</Text><Text style={{ color: p.muted }}>{option.grams} g</Text></Pressable>)}
               </View> : null}
               <Text style={[styles.fieldLabel, { color: p.muted, marginTop: 18 }]}>本盘预留重量</Text>
               <View style={[styles.inlineInput, { backgroundColor: p.soft, borderColor: p.line }]}>
-                <TextInput accessibilityLabel="本盘预留重量，单位克" value={reserveWeight} onChangeText={(value) => { setReserveWeight(value.replace(/\D/g, '').slice(0, 5)); setError(''); }} keyboardType="number-pad" maxLength={5} editable={!saving} style={[styles.inlineInputText, { color: p.ink }]} selectionColor={p.green} placeholder="0" placeholderTextColor={p.muted} />
+                <TextInput accessibilityLabel="本盘预留重量，单位克" value={reserveWeight} onChangeText={(value) => { edits.current.reserve = true; setReserveWeight(value); setError(''); }} keyboardType="number-pad" editable={!saving} style={[styles.inlineInputText, { color: p.ink }]} selectionColor={p.green} placeholder="0" placeholderTextColor={p.muted} />
                 <Text style={{ color: p.muted }}>g</Text>
               </View>
             </>}

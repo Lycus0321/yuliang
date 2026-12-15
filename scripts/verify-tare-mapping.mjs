@@ -31,7 +31,7 @@ try {
   await page.getByText('SUNLU', { exact: true }).last().click();
   await page.getByText('类型 · Bambu Studio').click();
   await page.getByText('PLA+', { exact: true }).last().click();
-  await page.getByText('重量', { exact: true }).click();
+  await page.getByText('称重', { exact: true }).click();
   const draftTare = await page
     .getByText('空盘皮重 · SUNLU PLA+ 专用')
     .locator('..')
@@ -41,7 +41,7 @@ try {
   await page.getByLabel('关闭').click();
 
   await page.getByText('哑光白').first().click();
-  await page.getByText('重量', { exact: true }).click();
+  await page.getByText('称重', { exact: true }).click();
   const sunluTare = await page
     .getByText('空盘皮重 · SUNLU PLA+ 专用')
     .locator('..')
@@ -50,7 +50,7 @@ try {
   await page.getByLabel('关闭').click();
 
   await page.getByText('透明橙').first().click();
-  await page.getByText('重量', { exact: true }).click();
+  await page.getByText('称重', { exact: true }).click();
   const polymakerTare = await page
     .getByText('空盘皮重 · 通用空盘')
     .locator('..')

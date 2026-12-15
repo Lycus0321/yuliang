@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { screenshotPath } from './screenshot-path.mjs';
 
 const appUrl = process.env.APP_URL || 'http://localhost:8081';
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -46,7 +47,7 @@ try {
     await page.getByRole('button', { name: '重量', exact: true }).click();
     await inViewport(page.getByRole('button', { name: '保存重量', exact: true }), viewport);
     await page.waitForTimeout(650);
-    await page.screenshot({ path: `artifacts-ui-fixed-${viewport.width}x${viewport.height}-weight.png` });
+    await page.screenshot({ path: screenshotPath('ui-fixed', `${viewport.width}x${viewport.height}-weight.png`) });
     await context.close();
   }
 
@@ -63,7 +64,7 @@ try {
     const addBox = await inViewport(page.getByLabel('新增品牌', { exact: true }), { width: 320, height: 640 });
     const navBox = await page.getByLabel('偏好设置', { exact: true }).boundingBox();
     assert(addBox.y + addBox.height < navBox.y, 'Catalog entry point must be above bottom navigation');
-    await page.screenshot({ path: 'artifacts-ui-fixed-320-catalog.png' });
+    await page.screenshot({ path: screenshotPath('ui-fixed', '320-catalog.png') });
 
     await page.getByLabel('偏好设置', { exact: true }).click();
     await page.getByLabel('耗材与皮重', { exact: true }).first().click();
@@ -83,7 +84,7 @@ try {
     assert.equal(await page.getByLabel('克重', { exact: true }).inputValue(), '210');
     await page.getByText('返回列表', { exact: true }).click();
     await page.waitForTimeout(650);
-    await page.screenshot({ path: 'artifacts-ui-fixed-320-presets.png' });
+    await page.screenshot({ path: screenshotPath('ui-fixed', '320-presets.png') });
     await context.close();
   }
 
@@ -181,7 +182,7 @@ try {
     await page.getByText('模拟云端暂不可用', { exact: true }).waitFor();
     assert.equal(await page.getByText('同步失败', { exact: true }).count(), 2);
     assert.equal(await page.getByText('云端已连接', { exact: true }).count(), 0);
-    await page.screenshot({ path: 'artifacts-ui-fixed-sync-failure.png' });
+    await page.screenshot({ path: screenshotPath('ui-fixed', 'sync-failure.png') });
     await page.getByLabel('偏好设置', { exact: true }).click();
     await page.getByText('中国大陆区 · 同步失败', { exact: true }).waitFor();
     await page.getByLabel('耗材库', { exact: true }).click();

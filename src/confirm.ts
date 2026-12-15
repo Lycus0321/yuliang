@@ -39,3 +39,14 @@ export function confirmAction({
     );
   });
 }
+
+export function confirmWeightDraft(mode: 'weight' | 'consume') {
+  return confirmAction({
+    title: '另一种记录方式还有未保存的输入',
+    message: mode === 'weight'
+      ? '保存称重结果会放弃已输入的打印消耗。确认只保存称重结果？'
+      : '保存消耗会放弃已输入的整盘总重。确认只记录本次消耗？',
+    confirmLabel: mode === 'weight' ? '只保存称重' : '只记录消耗',
+    cancelLabel: '继续编辑',
+  });
+}

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { screenshotPath } from './screenshot-path.mjs';
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const context = await browser.newContext({
@@ -18,7 +19,7 @@ try {
   await page.waitForTimeout(250);
   assert(await page.getByText('账户与安全', { exact: true }).first().isVisible());
   await page.screenshot({
-    path: 'artifacts-settings-security.png',
+    path: screenshotPath('settings', 'security.png'),
     fullPage: true,
   });
 
@@ -26,7 +27,7 @@ try {
   await page.waitForTimeout(180);
   assert(await page.getByLabel('新增品牌', { exact: true }).isVisible());
   await page.screenshot({
-    path: 'artifacts-settings-catalog.png',
+    path: screenshotPath('settings', 'catalog.png'),
     fullPage: true,
   });
 
@@ -36,7 +37,7 @@ try {
   await page.waitForTimeout(180);
   assert(await page.getByText('空盘皮重', { exact: true }).isVisible());
   await page.screenshot({
-    path: 'artifacts-settings-tare.png',
+    path: screenshotPath('settings', 'tare.png'),
     fullPage: true,
   });
 
@@ -45,7 +46,7 @@ try {
   assert(await page.getByLabel('导出 JSON', { exact: true }).isVisible());
   assert(await page.getByLabel('导入 JSON', { exact: true }).isVisible());
   await page.screenshot({
-    path: 'artifacts-settings-data.png',
+    path: screenshotPath('settings', 'data.png'),
     fullPage: true,
   });
   await page.getByLabel('导出 JSON', { exact: true }).click();
@@ -97,7 +98,7 @@ try {
   }));
   assert.equal(dimensions.scrollWidth, dimensions.innerWidth);
   await mobile.screenshot({
-    path: 'artifacts-settings-mobile.png',
+    path: screenshotPath('settings', 'mobile.png'),
     fullPage: true,
   });
   await mobile.close();

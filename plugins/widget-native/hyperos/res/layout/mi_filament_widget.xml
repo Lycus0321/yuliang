@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/filament_widget_background" android:padding="9dp"
+    android:gravity="center" android:orientation="vertical">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="22dp"
+        android:gravity="center_vertical" android:paddingHorizontal="3dp" android:orientation="horizontal">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="余量" android:textStyle="bold" android:textSize="13dp" android:textColor="@color/yuliang_primary" />
+        <TextView android:id="@+id/mi_device" android:layout_width="0dp" android:layout_height="match_parent"
+            android:layout_weight="1" android:paddingHorizontal="8dp" android:gravity="center_vertical"
+            android:ellipsize="end" android:maxLines="1" android:text="AMS 耗材" android:textSize="11dp" android:textColor="@color/yuliang_ink" />
+        <TextView android:id="@+id/mi_time" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:textSize="10dp" android:textColor="@color/yuliang_muted" />
+    </LinearLayout>
+    <TextView android:id="@+id/mi_message" android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:gravity="center" android:text="打开余量同步耗材"
+        android:textSize="14dp" android:textColor="@color/yuliang_ink" />
+    <LinearLayout android:id="@+id/mi_slots" android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_marginTop="5dp" android:layout_weight="1" android:visibility="gone" android:orientation="horizontal" />
+</LinearLayout>

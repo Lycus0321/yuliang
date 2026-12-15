@@ -26,7 +26,7 @@ try {
   await page.getByLabel('关闭').click();
 
   await page.getByText('曜石黑').first().click();
-  await page.getByText('重量', { exact: true }).click();
+  await page.getByText('称重', { exact: true }).click();
   await page.getByPlaceholder('972').fill('100');
   assert(
     await page

@@ -10,6 +10,7 @@ type SessionData = {
 type Env = {
   SESSION_SECRET: string;
   ASSETS?: Fetcher;
+  SPOOL_WRITES: DurableObjectNamespace;
   LOGIN_RATE_LIMITER?: RateLimit;
 };
 
@@ -41,7 +42,7 @@ function corsHeaders(request: Request): Record<string, string> {
   return {
     "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Credentials": "true",
-    "Access-Control-Allow-Headers": "Accept,Content-Type",
+    "Access-Control-Allow-Headers": "Accept,Content-Type,X-Yuliang-Weight",
     "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS",
     Vary: "Origin",
   };
@@ -362,6 +363,29 @@ function toOptionalNumber(value: unknown) {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+// A single queue per regional spool ID across Worker instances. No inventory is persisted.
+export class SpoolWrites {
+  private tail: Promise<void> = Promise.resolve();
+
+  fetch(request: Request): Promise<Response> {
+    const operation = this.tail.then(async () => {
+      const { session, body } = await request.json<{ session: SessionData; body: Record<string, unknown> }>();
+      const expected = request.headers.get("X-Yuliang-Weight");
+      if (expected === null) return json(request, { error: "请更新页面后再保存重量。" }, 428);
+      const inventory = await getSpools(request, session);
+      if (!inventory.ok) return inventory;
+      const { spools } = await inventory.json<{ spools: { id: number; netWeight?: number }[] }>();
+      const current = spools.find((item) => item.id === body.id);
+      if (!current || String(current.netWeight ?? null) !== expected) {
+        return json(request, { error: "料盘余量已变化，请刷新后核对。" }, 409);
+      }
+      return updateSpool(request, session, { id: body.id, netWeight: body.netWeight });
+    });
+    this.tail = operation.then(() => undefined, () => undefined);
+    return operation;
+  }
+}
+
 async function updateSpool(request: Request, session: SessionData, body: Record<string, unknown>) {
   if (typeof body.id !== "number") {
     return json(request, { error: "缺少料盘 ID。" }, 400);
@@ -601,6 +625,21 @@ async function handleApi(request: Request, env: Env) {
   if (path === "/api/spools" && request.method === "PUT") {
     const body = await readJson(request);
     if (!body) return json(request, { error: "更新参数无效。" }, 400);
+    if ("netWeight" in body) {
+      if (!Number.isSafeInteger(body.id) || typeof body.netWeight !== "number" ||
+          !Number.isInteger(body.netWeight) || body.netWeight < 0 || body.netWeight > 10000) {
+        return json(request, { error: "料盘编号或重量无效。" }, 400);
+      }
+      const writer = env.SPOOL_WRITES.getByName(`${session.region}:${body.id}`);
+      const headers = new Headers();
+      const origin = request.headers.get("Origin");
+      if (origin) headers.set("Origin", origin);
+      const expected = request.headers.get("X-Yuliang-Weight");
+      if (expected !== null) headers.set("X-Yuliang-Weight", expected);
+      return writer.fetch("https://spool.internal/weight", {
+        method: "POST", headers, body: JSON.stringify({ session, body }),
+      });
+    }
     return updateSpool(request, session, body);
   }
   if (path === "/api/spools" && request.method === "DELETE") {

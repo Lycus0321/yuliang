@@ -6,12 +6,14 @@ import {
   Gauge,
   HardDrive,
   Info,
+  LayoutGrid,
   LogOut,
   ShieldCheck,
   TriangleAlert,
 } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import {
+  NativeModules,
   Platform,
   Pressable,
   ScrollView,
@@ -30,7 +32,9 @@ import {
   type PreferencesImportMode,
   type PreferencesTransferMode,
 } from '../components/PreferencesTransferModal';
-import type { AppPreferences } from '../preferences';
+import { bindSpoolWeights, exportPreferences, spoolWeightPreferenceKey, updatePreferences, type AppPreferences } from '../preferences';
+import { sessionOwner } from '../widgets/model';
+import { confirmAction } from '../confirm';
 import {
   allExtraPresets,
   allTarePresets,
@@ -46,6 +50,7 @@ type Props = {
   catalog: CatalogEntry[];
   forceRfidEdit: boolean;
   session: Session;
+  spoolIds: number[];
   syncStatus: SyncStatus;
   onForceRfidEditChange: (value: boolean) => void;
   preferences: AppPreferences;
@@ -62,6 +67,7 @@ export function SettingsView({
   catalog,
   forceRfidEdit,
   session,
+  spoolIds,
   syncStatus,
   preferences,
   onForceRfidEditChange,
@@ -94,9 +100,24 @@ export function SettingsView({
     [],
   );
 
+  const owner = sessionOwner(session);
+  const legacyIds = spoolIds.filter((id) => preferences.spoolWeights[String(id)] &&
+    !preferences.spoolWeights[spoolWeightPreferenceKey(owner, id)]);
+  const migrateWeights = async () => {
+    if (!await confirmAction({
+      title: '恢复旧版料盘偏好？',
+      message: `旧版记录没有账号信息。确认将 ${legacyIds.length} 个匹配的料盘绑定到当前账号？已有设置会保留。`,
+      confirmLabel: '确认恢复',
+    })) return;
+    try {
+      await updatePreferences((latest) => bindSpoolWeights(latest, owner, legacyIds));
+      showNotice('旧版料盘偏好已恢复');
+    } catch { showNotice('恢复失败，原数据已保留'); }
+  };
+
   const openExport = () => {
     setTransferMode('export');
-    setTransferValue(JSON.stringify(preferences, null, 2));
+    setTransferValue(JSON.stringify(exportPreferences(preferences, owner), null, 2));
     setTransferError('');
   };
 
@@ -332,9 +353,34 @@ export function SettingsView({
                   </View>
                   <InfoBox
                     tone="primary"
-                    text="JSON 不包含 Bambu Token、Cookie 或任何账号凭证。"
+                    text="仅导出当前账号的料盘记忆，不包含账号邮箱或登录凭证。"
                   />
+                  {legacyIds.length > 0 && (
+                    <SecondaryButton icon={<HardDrive color={colors.ink} size={16} />}
+                      label={`恢复旧版料盘偏好（${legacyIds.length}）`} onPress={migrateWeights} />
+                  )}
                 </SettingsBlock>
+                {Platform.OS === 'android' && NativeModules.MiWidgetSnapshot ? (
+                  <SettingsBlock title="桌面小部件">
+                    <SettingRow
+                      copy={<Text style={styles.settingTitle}>耗材余量 · 4×2</Text>}
+                      action={
+                        <SecondaryButton
+                          icon={<LayoutGrid color={colors.ink} size={16} />}
+                          label="添加到桌面"
+                          onPress={async () => {
+                            try {
+                              const requested = await NativeModules.MiWidgetSnapshot.requestPin();
+                              showNotice(requested ? '已向桌面发送请求' : '当前桌面不支持直接添加');
+                            } catch {
+                              showNotice('桌面未接受添加请求');
+                            }
+                          }}
+                        />
+                      }
+                    />
+                  </SettingsBlock>
+                ) : null}
                 <SettingsBlock title="应用状态" last>
                   <SettingRow
                     copy={

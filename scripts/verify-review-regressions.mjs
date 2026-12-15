@@ -91,7 +91,7 @@ try {
   {
     const { context, page } = await openDemo();
     await page.locator('[aria-label*="剩余"]').first().click();
-    await page.getByText('重量', { exact: true }).click();
+    await page.getByText('称重', { exact: true }).click();
     await page.getByText('保存重量', { exact: true }).click();
     await page.waitForTimeout(250);
     const beforeDelete = await readPreferences(page);
@@ -173,10 +173,12 @@ try {
       await page.getByText(/已使用内置耗材目录/).isVisible(),
     );
     await page.getByText('测试料盘', { exact: true }).click();
-    await page.getByText('重量', { exact: true }).click();
+    await page.getByText('称重', { exact: true }).click();
     const weightInput = page.getByLabel('整盘总重，单位克', { exact: true });
     await weightInput.fill('1012.5');
-    assert.equal(await weightInput.inputValue(), '1012');
+    assert.equal(await weightInput.inputValue(), '1012.5');
+    assert(await page.getByRole('button', { name: '保存重量', exact: true }).isDisabled());
+    await weightInput.fill('1012');
     await page.getByText('保存重量', { exact: true }).click();
     await page.waitForTimeout(300);
     assert(

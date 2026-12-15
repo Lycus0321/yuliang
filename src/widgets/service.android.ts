@@ -55,8 +55,9 @@ export async function syncWidgets(session: Session | null, spools: Spool[] = [],
       session ? { owner: sessionOwner(session), spools, updatedAt, state } : null,
       async () => sameSession(session, await readSession()),
     );
-    if (!written) return false;
-    return await redrawWidgets();
+    if (written === 'skipped') return false;
+    const redrawn = await redrawWidgets();
+    return redrawn && written === 'synced';
   } catch (error) {
     console.warn('缓存桌面小组件数据失败', error);
     return false;

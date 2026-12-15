@@ -88,7 +88,7 @@ try {
     await page.getByText('测试料盘', { exact: true }).click();
     await page.getByLabel('耗材名称', { exact: true }).fill('保留名称草稿');
     await page.getByLabel('耗材备注', { exact: true }).fill('保留备注草稿');
-    await page.getByText('重量', { exact: true }).click();
+    await page.getByText('称重', { exact: true }).click();
     await page.getByLabel('整盘总重，单位克', { exact: true }).fill('900');
     await page.getByText('保存重量', { exact: true }).click();
     await page.getByText('重量已保存，请继续保存基本信息。', { exact: true }).waitFor();
@@ -109,9 +109,9 @@ try {
     const { context, page, writes } = await openSpool();
     await page.getByText('测试料盘', { exact: true }).click();
     await page.getByLabel('耗材名称', { exact: true }).fill('先存信息');
-    await page.getByText('重量', { exact: true }).click();
+    await page.getByText('称重', { exact: true }).click();
     await page.getByLabel('整盘总重，单位克', { exact: true }).fill('900');
-    await page.getByText('基本信息', { exact: true }).click();
+    await page.getByText('信息', { exact: true }).click();
     await page.getByText('保存信息', { exact: true }).click();
     await page.getByText('基本信息已保存，请继续保存重量。', { exact: true }).waitFor();
     assert.equal(await page.getByLabel('整盘总重，单位克', { exact: true }).inputValue(), '900');
@@ -122,15 +122,115 @@ try {
     await context.close();
   }
 
+  {
+    const { context, page, writes, readSpool } = await openSpool();
+    await page.evaluate(() => localStorage.setItem('yuliang-preferences-v1', JSON.stringify({
+      customTarePresets: [{ id: 'poly-175', name: '专用盘', grams: 175, brand: 'Polymaker', type: 'PolyTerra PLA' }],
+    })));
+    await page.reload();
+    await page.getByLabel('记录本次消耗', { exact: true }).click();
+    const input = page.getByLabel('本次打印消耗，单位克', { exact: true });
+    const save = page.getByRole('button', { name: '保存本次消耗', exact: true });
+    for (const text of ['6.5', '-10']) {
+      await input.fill(text);
+      assert.equal(await input.inputValue(), text);
+      assert(await save.isDisabled());
+    }
+    await input.fill('60');
+    await page.getByLabel('本盘预留重量，单位克', { exact: true }).fill('1');
+    readSpool().netWeight = 700;
+    await save.click();
+    await page.getByText(/余量已从 800 g 变为 700 g/).waitFor();
+    assert.equal(writes.length, 0);
+    await save.click();
+    await input.waitFor({ state: 'hidden' });
+    assert.deepEqual(writes.map((item) => item.netWeight), [639]);
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('yuliang-preferences-v1')));
+    assert.equal(Object.values(saved.spoolWeights)[0].tarePresetId, 'poly-175');
+    await context.close();
+  }
+
+  {
+    const { context, page } = await openSpool();
+    await page.evaluate(() => localStorage.setItem('yuliang-preferences-v1', JSON.stringify({
+      spoolWeights: { 101: { tarePresetId: 'generic-200', extraPresetId: 'extra-none', reserveWeight: 5 } },
+    })));
+    await page.reload();
+    await page.getByText('测试料盘', { exact: true }).waitFor();
+    await page.getByLabel('偏好设置', { exact: true }).click();
+    await page.getByLabel('数据管理', { exact: true }).first().click();
+    const recover = page.getByLabel('恢复旧版料盘偏好（1）', { exact: true });
+    page.once('dialog', (dialog) => dialog.accept());
+    await recover.click();
+    await recover.waitFor({ state: 'hidden' });
+    await page.getByLabel('导出 JSON', { exact: true }).click();
+    const backup = await page.getByLabel('偏好 JSON 输入框', { exact: true }).inputValue();
+    assert(!backup.includes('review@example.com'));
+    assert.equal(JSON.parse(backup).spoolWeights['101'].reserveWeight, 5);
+    await context.close();
+  }
+
+  for (const saveWeight of [true, false]) {
+    const { context, page, writes, readSpool } = await openSpool();
+    await page.getByLabel('记录本次消耗', { exact: true }).click();
+    const consumed = page.getByLabel('本次打印消耗，单位克', { exact: true });
+    const gross = page.getByLabel('整盘总重，单位克', { exact: true });
+    await consumed.fill('60');
+    await page.getByText('称重', { exact: true }).click();
+    await gross.fill('900');
+    if (!saveWeight) await page.getByText('记消耗', { exact: true }).click();
+    const save = page.getByRole('button', { name: saveWeight ? '保存重量' : '保存本次消耗', exact: true });
+    let prompts = 0;
+    page.on('dialog', (dialog) => ++prompts === 1 ? dialog.dismiss() : dialog.accept());
+    await save.click();
+    assert.equal(writes.length, 0);
+    await page.getByText('记消耗', { exact: true }).click();
+    assert.equal(await consumed.inputValue(), '60');
+    await page.getByText('称重', { exact: true }).click();
+    assert.equal(await gross.inputValue(), '900');
+    if (!saveWeight) await page.getByText('记消耗', { exact: true }).click();
+    readSpool().filamentName = 'PolyLite PETG';
+    await save.click();
+    await save.waitFor({ state: 'hidden' });
+    assert.equal(prompts, 2);
+    assert.deepEqual(writes, [{ id: 101, netWeight: saveWeight ? 700 : 740 }]);
+    assert.equal(readSpool().filamentName, 'PolyLite PETG');
+    await context.close();
+  }
+
+  {
+    const { context, page, writes, readSpool } = await openSpool();
+    await page.getByLabel('记录本次消耗', { exact: true }).click();
+    const input = page.getByLabel('本次打印消耗，单位克', { exact: true });
+    await input.fill('40');
+    await page.route('**/api/spools', async (route) => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      assert.equal(route.request().headers()['x-yuliang-weight'], '800');
+      readSpool().netWeight = 740;
+      return route.fulfill({ status: 409, json: { error: '库存冲突' } });
+    }, { times: 2 });
+    const save = page.getByRole('button', { name: '保存本次消耗', exact: true });
+    await save.click();
+    await page.getByText(/余量已从 800 g 变为 740 g/).waitFor();
+    assert.equal(await input.inputValue(), '40');
+    assert.equal(writes.length, 0);
+    await save.click();
+    await input.waitFor({ state: 'hidden' });
+    assert.deepEqual(writes, [{ id: 101, netWeight: 700 }]);
+    await context.close();
+  }
+
   // Older refreshes must not undo a completed write, even if they fail with 401.
   for (const status of [200, 401]) {
     const { context, page } = await openSpool();
     let release;
     let signalStarted;
+    let held = false;
     const gate = new Promise((resolve) => { release = resolve; });
     const started = new Promise((resolve) => { signalStarted = resolve; });
     await page.route('**/api/spools', async (route) => {
-      if (route.request().method() !== 'GET') return route.fallback();
+      if (route.request().method() !== 'GET' || held) return route.fallback();
+      held = true;
       signalStarted();
       await gate;
       return route.fulfill({ status, json: status === 200 ? { spools: [fixture] } : { error: '过期请求' } });

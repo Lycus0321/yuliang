@@ -9,6 +9,10 @@
       "custom_domain": true
     }
   ],
+  "durable_objects": {
+    "bindings": [{ "name": "SPOOL_WRITES", "class_name": "SpoolWrites" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SpoolWrites"] }],
   "ratelimits": [
     {
       "name": "LOGIN_RATE_LIMITER",
@@ -20,7 +24,7 @@
     }
   ],
   "assets": {
-    "directory": "../dist-web",
+    "directory": "../dist/web",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]

@@ -56,13 +56,4 @@ export function groupAmsSpools(spools: Spool[]): AmsGroup[] {
   return [...groups.values()].sort((a, b) => a.key.localeCompare(b.key));
 }
 
-export function validateWeight(gross: string, tare: number, extra: number): { net: number; error: string } {
-  if (!gross.trim()) return { net: 0, error: '请输入整盘总重' };
-  if (!/^[0-9]+$/.test(gross)) return { net: 0, error: '请输入整数克重' };
-  const total = Number(gross);
-  if (total > 20000) return { net: 0, error: '整盘总重不能超过 20000 g' };
-  if (total < tare + extra) return { net: 0, error: '整盘总重不能小于皮重与附加重量之和' };
-  const net = total - tare - extra;
-  if (net > 10000) return { net: 0, error: '剩余净重不能超过 10000 g' };
-  return { net, error: '' };
-}
+export { validateWeight } from '../consumption';

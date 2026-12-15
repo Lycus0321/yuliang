@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { screenshotPath } from './screenshot-path.mjs';
 
 const appUrl = process.env.APP_URL || 'http://localhost:8082';
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -7,7 +8,7 @@ const errors = [];
 const fixture = { id: 101, inPrinter: true, deviceName: 'X1 Carbon', amsId: 0, slotId: 0,
   filamentVendor: 'Bambu Lab', filamentName: 'PLA Basic', displayName: '曜石黑', color: '#292F2A', netWeight: 812, totalNetWeight: 1000 };
 
-async function open({ loggedIn = true, status = 200, empty = false, failSave = false, width = 390, height = 844, colorScheme = 'light' } = {}) {
+async function open({ mode = 'weight', loggedIn = true, status = 200, empty = false, failSave = false, width = 390, height = 844, colorScheme = 'light' } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme, serviceWorkers: 'block' });
   if (loggedIn) await context.addInitScript(() => localStorage.setItem('bambu-session-v1', JSON.stringify({ region: 'china', email: 'widget@example.com', demo: false })));
   const page = await context.newPage();
@@ -36,7 +37,7 @@ async function open({ loggedIn = true, status = 200, empty = false, failSave = f
     spool = { ...spool, ...body };
     return route.fulfill({ json: { ok: true } });
   });
-  await page.goto(appUrl + '/widget-weight?spoolId=101');
+  await page.goto(appUrl + '/widget-weight?spoolId=101&mode=' + mode);
   const pause = (kind) => {
     let release;
     let entered;
@@ -63,6 +64,54 @@ async function resume(page) {
 
 try {
   {
+    const { page, context, writes, setSpool } = await open({ mode: 'consume' });
+    const input = page.getByLabel('本次打印消耗，单位克', { exact: true });
+    const reserve = page.getByLabel('本盘预留重量，单位克', { exact: true });
+    await input.fill('60');
+    await reserve.fill('3');
+    setSpool({ netWeight: 750 });
+    await resume(page);
+    await page.getByText(/750 g - 60 g - 3 g = 687 g/).waitFor();
+    assert.equal(await input.inputValue(), '60');
+    assert.equal(await reserve.inputValue(), '3');
+    await page.getByRole('button', { name: '保存本次消耗' }).click();
+    await page.getByText(/余量已从 812 g 变为 750 g/).waitFor();
+    assert.equal(writes.length, 0);
+    await page.getByText('整盘称重', { exact: true }).click();
+    const gross = page.getByLabel('整盘总重，单位克', { exact: true });
+    await gross.fill('999');
+    page.once('dialog', (dialog) => dialog.dismiss());
+    await page.getByRole('button', { name: '保存重量', exact: true }).click();
+    assert.equal(writes.length, 0);
+    await page.getByText('按消耗推算', { exact: true }).click();
+    assert.equal(await input.inputValue(), '60');
+    await context.close();
+  }
+  {
+    const { page, context, writes, setSpool } = await open({ mode: 'consume' });
+    const input = page.getByLabel('本次打印消耗，单位克', { exact: true });
+    const reserve = page.getByLabel('本盘预留重量，单位克', { exact: true });
+    const save = page.getByRole('button', { name: '保存本次消耗' });
+    for (const text of ['6.5', '-10', '100001']) {
+      await input.fill(text);
+      assert.equal(await input.inputValue(), text);
+      assert(await save.isDisabled());
+    }
+    await input.fill('60');
+    await reserve.fill('1.5');
+    assert(await save.isDisabled());
+    await reserve.fill('1');
+    setSpool({ netWeight: 700 });
+    await save.click();
+    await page.getByText(/余量已从 812 g 变为 700 g/).waitFor();
+    assert.equal(writes.length, 0);
+    assert.equal(await input.inputValue(), '60');
+    await save.click();
+    await page.getByText('本次消耗已记录').waitFor();
+    assert.deepEqual(writes.map((item) => item.netWeight), [639]);
+    await context.close();
+  }
+  {
     const { page, context, writes } = await open();
     const input = page.getByLabel('整盘总重，单位克', { exact: true });
     await input.waitFor();
@@ -76,12 +125,12 @@ try {
     await page.getByLabel('选择其他重量', { exact: true }).click();
     await page.getByRole('button', { name: /配重块/ }).click();
     await input.blur();
-    await page.screenshot({ path: 'artifacts-widget-weight-mobile.png' });
+    await page.screenshot({ path: screenshotPath('widget-weight', 'mobile.png') });
     await save.click();
     await page.getByText('重量已更新', { exact: true }).waitFor();
     assert.equal(writes.length, 1);
     assert.equal(writes[0].netWeight, 780);
-    assert.deepEqual(Object.keys(writes[0]).sort(), ['filamentName', 'id', 'netWeight']);
+    assert.deepEqual(Object.keys(writes[0]).sort(), ['id', 'netWeight']);
     await page.getByRole('button', { name: '继续修改', exact: true }).click();
     assert.equal(await input.inputValue(), '1000');
     await input.fill('220');
@@ -98,7 +147,7 @@ try {
     await page.getByText(/输入已保留/).waitFor();
     assert.equal(await input.inputValue(), '900');
     assert.equal(await page.getByRole('button', { name: '保存重量', exact: true }).isEnabled(), true);
-    await page.screenshot({ path: 'artifacts-widget-weight-retry.png' });
+    await page.screenshot({ path: screenshotPath('widget-weight', 'retry.png') });
     await page.getByRole('button', { name: '保存重量', exact: true }).click();
     await page.getByText('重量已更新', { exact: true }).waitFor();
     assert.equal(writes.length, 2);
@@ -115,7 +164,7 @@ try {
     const { page, context } = await open({ colorScheme: 'dark' });
     await page.getByLabel('整盘总重，单位克', { exact: true }).waitFor();
     await page.getByLabel('整盘总重，单位克', { exact: true }).blur();
-    await page.screenshot({ path: 'artifacts-widget-weight-dark.png' });
+    await page.screenshot({ path: screenshotPath('widget-weight', 'dark.png') });
     await page.goto(appUrl + '/widget-weight?spoolId=bad');
     await page.getByText('料盘链接无效，请从桌面小组件重新打开。', { exact: true }).waitFor();
     await context.close();
@@ -134,9 +183,9 @@ try {
     setSpool({ netWeight: 333 });
     await resume(page);
     await page.getByText('当前余量 333 g', { exact: true }).waitFor();
-    assert.equal(await input.inputValue(), '533');
+    assert.equal(await input.inputValue(), '1234');
     assert.equal(writes.length, 1);
-    assert.equal(reads(), 4);
+    assert.equal(reads(), 5);
     setStatus(401);
     await resume(page);
     await page.getByText('登录已过期', { exact: true }).waitFor();
@@ -170,7 +219,7 @@ try {
     await resume(page);
     saving.release();
     await page.getByText('重量已更新', { exact: true }).waitFor();
-    assert.equal(reads(), previousReads);
+    assert.equal(reads(), previousReads + 1); // post-write verification
     assert.equal(writes.length, 1);
     await resume(page);
     await page.getByText('当前余量 700 g', { exact: true }).waitFor();

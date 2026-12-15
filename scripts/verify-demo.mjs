@@ -1,4 +1,5 @@
 import { chromium } from 'playwright';
+import { screenshotPath } from './screenshot-path.mjs';
 
 const width = Number(process.env.VIEWPORT_WIDTH || 390);
 const height = Number(process.env.VIEWPORT_HEIGHT || 844);
@@ -53,7 +54,7 @@ const chain = await page.getByText('称重校准').evaluate((element) => {
   return rows;
 });
 console.log('CHAIN:', chain);
-await page.screenshot({ path: `artifacts-weigh-${suffix}.png`, fullPage: true });
+await page.screenshot({ path: screenshotPath('demo', `weigh-${suffix}.png`), fullPage: true });
 
 await page.locator('input[placeholder="826"]').fill('700');
 await page.waitForTimeout(200);
@@ -61,7 +62,7 @@ console.log('SHEET:', (await page.locator('body').innerText()).slice(-500));
 
 await page.getByText('保存到耗材库').click();
 await page.waitForTimeout(700);
-await page.screenshot({ path: `artifacts-saved-${suffix}.png`, fullPage: true });
+await page.screenshot({ path: screenshotPath('demo', `saved-${suffix}.png`), fullPage: true });
 
 const text = await page.locator('body').innerText();
 console.log('SAVED_HAS_500:', text.includes('500'));

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { screenshotPath } from './screenshot-path.mjs';
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -14,7 +15,7 @@ try {
 
   await page.getByText('曜石黑').first().click();
   await page.getByLabel('标记为已用尽', { exact: true }).click();
-  await page.screenshot({ path: 'artifacts-spool-actions.png', fullPage: true });
+  await page.screenshot({ path: screenshotPath('app', 'spool-actions.png'), fullPage: true });
   await page.getByLabel('确认标记用尽', { exact: true }).click();
   await page.waitForTimeout(300);
   assert.equal(await page.getByText('曜石黑', { exact: true }).count(), 0);

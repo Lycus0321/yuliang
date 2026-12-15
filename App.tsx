@@ -29,10 +29,15 @@ import {
 import { AppNav, type AppView } from './src/components/AppNav';
 import { SpoolEditorModal } from './src/components/SpoolEditorModal';
 import { APP_DESKTOP_BREAKPOINT } from './src/layout';
+import { StockChangedError, type ConsumptionResult } from './src/consumption';
+import { saveSpoolWeight } from './src/saveSpoolWeight';
 import { demoSpools } from './src/demo';
 import { registerServiceWorker } from './src/pwa';
 import {
+  bindSpoolWeights,
   defaultPreferences,
+  replacePreferences,
+  updatePreferences,
   loadPreferences,
   mergePreferences,
   normalizePreferences,
@@ -102,6 +107,7 @@ function AppContent() {
   const [selectedSpool, setSelectedSpool] = useState<Spool | null>(null);
   const [editorTab, setEditorTab] = useState<SpoolEditorTab>('basic');
   const [forceRfidEdit, setForceRfidEdit] = useState(false);
+  const [preferenceError, setPreferenceError] = useState('');
   const [preferences, setPreferences] = useState<AppPreferences>(defaultPreferences);
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [presets, setPresets] = useState<CatalogEntry[]>([]);
@@ -176,13 +182,14 @@ function AppContent() {
     let active = true;
     void Promise.all([loadPreferences(), readWidgetSnapshot(session)]).then(([stored, snapshot]) => {
       if (!active) return;
+      setPreferenceError('');
       setPreferences(stored);
       setForceRfidEdit(stored.forceRfidEdit);
       if (!snapshot) return;
       if (snapshot.state === 'expired') { void expireSession(); return; }
       setSpools(snapshot.spools);
       setLastSyncedAt(snapshot.updatedAt);
-    });
+    }).catch((err) => { if (active) setPreferenceError(err.message); });
     return () => { active = false; };
   }, [expireSession, session]));
 
@@ -262,11 +269,14 @@ function AppContent() {
       });
     const receivePreferences = (stored: AppPreferences) => {
       if (!active) return;
+      setPreferenceError('');
       setPreferences(stored);
       setForceRfidEdit(stored.forceRfidEdit);
     };
     const unsubscribePreferences = subscribePreferences(receivePreferences);
-    void loadPreferences().then(receivePreferences);
+    void loadPreferences().then(receivePreferences).catch((err) => {
+      if (active) setPreferenceError(err.message);
+    });
     return () => {
       active = false;
       unsubscribePreferences();
@@ -329,18 +339,13 @@ function AppContent() {
       });
       if (!confirmed) return;
     }
-    setForceRfidEdit(value);
-    setPreferences((current) => {
-      const next = { ...current, forceRfidEdit: value };
-      void savePreferences(next, current);
-      return next;
-    });
+    handlePreferencesChange({ ...preferences, forceRfidEdit: value });
   };
 
   const handlePreferencesChange = (next: AppPreferences) => {
-    setPreferences(next);
-    setForceRfidEdit(next.forceRfidEdit);
-    void savePreferences(next, preferences);
+    void savePreferences(next, preferences).catch((err) => {
+      setPreferenceError(err instanceof Error ? err.message : '本地偏好保存失败。');
+    });
   };
 
   const persistSpoolWeightPreference = async (
@@ -351,19 +356,10 @@ function AppContent() {
   ) => {
     if (!session) throw new Error('登录状态已失效，无法保存料盘设置。');
     const key = spoolWeightPreferenceKey(sessionOwner(session), spoolId);
-    const spoolWeights = {
-      ...preferences.spoolWeights,
-      [key]: { tarePresetId, extraPresetId, reserveWeight },
-    };
-    delete spoolWeights[String(spoolId)];
-    const next = { ...preferences, spoolWeights };
-    setPreferences(next);
-    try {
-      setPreferences(await savePreferences(next, preferences));
-    } catch (error) {
-      setPreferences(preferences);
-      throw error;
-    }
+    await updatePreferences((latest) => ({
+      ...latest,
+      spoolWeights: { ...latest.spoolWeights, [key]: { tarePresetId, extraPresetId, reserveWeight } },
+    }));
   };
 
   const handleImportPreferences = async (
@@ -382,7 +378,16 @@ function AppContent() {
     if (!imported || typeof imported !== 'object' || Array.isArray(imported)) {
       throw new Error('JSON 内容必须是偏好数据对象。');
     }
+    if (!session) throw new Error('请先登录。');
+    const ids = spools.map((spool) => spool.id);
     const normalized = normalizePreferences(imported);
+    const legacy = ids.filter((id) => normalized.spoolWeights[String(id)]);
+    if (legacy.length && !await confirmAction({
+      title: '确认料盘归属',
+      message: `备份中有 ${legacy.length} 个料盘编号与当前耗材库匹配。确认将其重量偏好导入当前账号？`,
+      confirmLabel: '确认导入',
+    })) return false;
+    const scoped = bindSpoolWeights(normalized, sessionOwner(session), legacy);
     if (mode === 'replace') {
       const confirmed = await confirmAction({
         title: '替换当前本地偏好？',
@@ -395,70 +400,35 @@ function AppContent() {
       });
       if (!confirmed) return false;
     }
-    const next =
-      mode === 'replace'
-        ? normalized
-        : mergePreferences(preferences, imported);
-    setPreferences(next);
-    setForceRfidEdit(next.forceRfidEdit);
-    await savePreferences(next, mode === 'replace' ? undefined : preferences);
+    if (mode === 'replace') await replacePreferences(scoped);
+    else await updatePreferences((latest) => mergePreferences(latest, {
+      ...imported, spoolWeights: scoped.spoolWeights,
+    }));
     return true;
   };
 
-  const handleSaveWeight = async (spool: Spool, remaining: number) => {
+  const saveWeightDraft = async (spool: Spool, draft: number | ConsumptionResult) => {
     if (!session) throw new Error('登录状态已失效。');
     invalidateSpoolRequests();
-    if (session.demo) {
-      setLastSyncedAt(Date.now());
-      setSpools((current) =>
-        current.map((item) =>
-          item.id === spool.id ? { ...item, netWeight: remaining } : item,
-        ),
-      );
-      return;
-    }
-
     try {
-      await updateSpool(session, spool, { netWeight: remaining });
-      invalidateSpoolRequests();
-      setLastSyncedAt(Date.now());
-      setSpools((current) =>
-        current.map((item) =>
-          item.id === spool.id ? { ...item, netWeight: remaining } : item,
-        ),
+      const saved = await saveSpoolWeight(session, spool, draft, async () =>
+        (Platform.OS === 'android' ? (await readWidgetSnapshot(session))?.spools : null) ?? spools,
       );
+      invalidateSpoolRequests();
+      setSpools(saved.spools);
+      setLastSyncedAt(Date.now());
+      return saved.spool;
     } catch (err) {
+      if (err instanceof StockChangedError) {
+        setSpools((list) => list.map((item) => item.id === spool.id ? err.spool : item));
+      }
       await recoverIfUnauthorized(err);
       throw err;
     }
   };
 
   const handleDepleteSpool = async (spool: Spool) => {
-    await handleSaveWeight(spool, 0);
-  };
-
-  const handleSaveConsumption = async (
-    spool: Spool,
-    remaining: number,
-    reserveWeight: number,
-  ) => {
-    await handleSaveWeight(spool, remaining);
-    const memory =
-      preferences.spoolWeights[
-        spoolWeightPreferenceKey(sessionOwner(session!), spool.id)
-      ] || preferences.spoolWeights[String(spool.id)];
-    try {
-      await persistSpoolWeightPreference(
-        spool.id,
-        memory?.tarePresetId || preferences.defaultTarePresetId,
-        memory?.extraPresetId || preferences.defaultExtraPresetId,
-        reserveWeight,
-      );
-    } catch {
-      throw new Error(
-        '余量已写入云端，但本盘预留重量未能保存。请重新登录后再次设置预留。',
-      );
-    }
+    await saveWeightDraft(spool, 0);
   };
 
   const handleDeleteSpool = async (spool: Spool) => {
@@ -470,14 +440,9 @@ function AppContent() {
       setLastSyncedAt(Date.now());
       setSpools((current) => current.filter((item) => item.id !== spool.id));
       const scopedKey = spoolWeightPreferenceKey(sessionOwner(session), spool.id);
-      const legacyKey = String(spool.id);
-      if (
-        scopedKey in preferences.spoolWeights ||
-        legacyKey in preferences.spoolWeights
-      ) {
+      if (scopedKey in preferences.spoolWeights) {
         const spoolWeights = { ...preferences.spoolWeights };
         delete spoolWeights[scopedKey];
-        delete spoolWeights[legacyKey];
         const next = { ...preferences, spoolWeights };
         setPreferences(next);
         try {
@@ -599,6 +564,9 @@ function AppContent() {
       ) : null}
 
       <View style={[styles.main, !desktop && { paddingTop: insets.top }]}>
+        {preferenceError ? (
+          <Text accessibilityLiveRegion="polite" style={{ color: colors.danger, padding: 12 }}>{preferenceError}</Text>
+        ) : null}
         {view === 'library' ? (
           <LibraryView
             error={error}
@@ -620,6 +588,7 @@ function AppContent() {
           />
         ) : (
           <SettingsView
+            spoolIds={spools.map((item) => item.id)}
             catalog={catalog}
             forceRfidEdit={forceRfidEdit}
             session={session}
@@ -660,10 +629,10 @@ function AppContent() {
         onClose={() => setSelectedSpool(null)}
         onDelete={handleDeleteSpool}
         onDeplete={handleDepleteSpool}
-        onSaveConsumption={handleSaveConsumption}
+        onSaveConsumption={saveWeightDraft}
         onWeightMemoryChange={persistSpoolWeightPreference}
         onSaveBasic={handleSaveBasic}
-        onSaveWeight={handleSaveWeight}
+        onSaveWeight={saveWeightDraft}
         preferenceOwner={session ? sessionOwner(session) : ''}
         preferences={preferences}
         presets={presets}

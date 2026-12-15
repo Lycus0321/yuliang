@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -41,7 +41,7 @@ import {
   type AppPreferences,
 } from '../preferences';
 import { setAppBusy } from '../pwa';
-import { validateConsumption } from '../consumption';
+import { validateWeight, validateReserve, StockChangedError, validateConsumption, type ConsumptionResult } from '../consumption';
 import {
   isColorHidden,
   isTypeHidden,
@@ -53,7 +53,7 @@ import {
 } from '../preferencesCatalog';
 import { colors, radii, shadow } from '../theme';
 import type { CatalogEntry, Spool, SpoolEditorTab, SpoolUpdate } from '../types';
-import { confirmAction } from '../confirm';
+import { confirmAction, confirmWeightDraft } from '../confirm';
 
 type Tab = SpoolEditorTab;
 type Dropdown = 'brand' | 'type' | 'color' | 'tare' | 'extra' | null;
@@ -86,12 +86,8 @@ type Props = {
   onDelete: (spool: Spool) => Promise<void>;
   onDeplete: (spool: Spool) => Promise<void>;
   onSaveBasic: (spool: Spool, update: SpoolUpdate) => Promise<void>;
-  onSaveWeight: (spool: Spool, remaining: number, tare: number) => Promise<void>;
-  onSaveConsumption: (
-    spool: Spool,
-    remaining: number,
-    reserveWeight: number,
-  ) => Promise<void>;
+  onSaveWeight: (spool: Spool, remaining: number) => Promise<Spool>;
+  onSaveConsumption: (spool: Spool, draft: ConsumptionResult) => Promise<Spool>;
   onWeightMemoryChange: (
     spoolId: number,
     tarePresetId: string,
@@ -110,10 +106,6 @@ function removeIdentityPrefix(value: string) {
     /^品牌:.*? 类型:.*? 色:#[0-9A-F]{6}(?: \| )?/,
     '',
   );
-}
-
-function normalizeIntegerInput(value: string) {
-  return value.split(/[.,]/)[0].replace(/\D/g, '').slice(0, 5);
 }
 
 function includedSelected<T>(options: T[], commonCount: number, selected: T, equals: (a: T, b: T) => boolean) {
@@ -275,32 +267,10 @@ export function SpoolEditorModal({
     extraPresets.find((item) => item.id === extraId) ||
     extraPresets[0] ||
     extraFallback;
-  const grossValue = gross ? Number(gross) : Number.NaN;
-  const tareTotal = tare.grams + extra.grams;
-  const net = Number.isFinite(grossValue)
-    ? Math.max(0, grossValue - tareTotal)
-    : 0;
+  const { net, error: weightError } = validateWeight(gross, tare.grams, extra.grams);
   const currentRemaining = currentWeight;
-  const reserveValue = reserveWeight ? Number(reserveWeight) : 0;
-  const reserveError =
-    !Number.isFinite(reserveValue) || reserveValue < 0 || reserveValue > 10000
-      ? '本盘预留必须是 0 到 10000 g 的整数。'
-      : '';
+  const { grams: reserveValue, error: reserveError } = validateReserve(reserveWeight);
   const consumption = validateConsumption(currentRemaining, consumed, reserveWeight);
-  const weightError =
-    !gross
-      ? '请输入整盘总重。'
-      : !Number.isFinite(grossValue)
-        ? '请输入有效整数克重，例如 972。'
-        : grossValue < 0
-          ? '整盘总重不能为负数。'
-          : grossValue > 20000
-            ? '整盘总重不能超过 20000 g。'
-            : grossValue < tareTotal
-              ? `整盘总重不能小于空盘皮重与其他重量之和（${tareTotal} g）。`
-              : grossValue - tareTotal > 10000
-                ? '净重不能超过 10000 g。'
-                : '';
 
   const hasCloudCatalog = catalog.length > 0 || presets.length > 0;
   const cloudBrands =
@@ -420,16 +390,9 @@ export function SpoolEditorModal({
         : '自定义颜色';
 
   const rfid = spool?.createType !== 'manual';
-  const canSave = useMemo(() => {
-    if (!spool) return false;
-    if (tab === 'weight') {
-      return !weightError && !reserveError;
-    }
-    if (tab === 'consume') {
-      return !consumption.error;
-    }
-    return Boolean(name.trim() || brand.trim() || type.trim());
-  }, [brand, consumption.error, name, reserveError, spool, tab, type, weightError]);
+  const canSave = Boolean(spool) && (tab === 'weight'
+    ? !weightError && !reserveError
+    : tab === 'consume' ? !consumption.error : Boolean(name.trim() || brand.trim() || type.trim()));
   const basicDirty = Boolean(
     baseline && (
       name !== baseline.name ||
@@ -567,7 +530,10 @@ export function SpoolEditorModal({
       setBaseline((current) => current && {
         ...current, name: nextName, note: nextNote, brand, type, colorName, colorHex,
       });
-      if (weightDirty) {
+      if (consumed.trim()) {
+        setTab('consume');
+        setNotice('基本信息已保存，请核对本次消耗。');
+      } else if (weightDirty) {
         setTab('weight');
         setDropdown(null);
         setNotice('基本信息已保存，请继续保存重量。');
@@ -578,6 +544,17 @@ export function SpoolEditorModal({
       setError(err instanceof Error ? err.message : '保存失败，请稍后重试。');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const refreshConflict = (err: StockChangedError) => {
+    savedSpool.current = err.spool;
+    const latest = Math.max(0, Math.round(err.spool.netWeight ?? 0));
+    setCurrentWeight(latest);
+    if (baseline && gross === baseline.gross) {
+      const updatedGross = String(latest + tare.grams + extra.grams);
+      setGross(updatedGross);
+      setBaseline({ ...baseline, gross: updatedGross });
     }
   };
 
@@ -592,10 +569,11 @@ export function SpoolEditorModal({
     setNotice('');
     try {
       const original = savedSpool.current || spool;
-      await onSaveWeight(original, net, tare.grams + extra.grams);
-      savedSpool.current = { ...original, netWeight: net };
+      if (consumed.trim() && !await confirmWeightDraft('weight')) return;
+      savedSpool.current = await onSaveWeight(original, net);
+      setConsumed('');
       setCurrentWeight(net);
-      setBaseline((current) => current && { ...current, tareId, extraId, gross });
+      setBaseline((current) => current && { ...current, tareId, extraId, gross, reserveWeight });
       try {
         await onWeightMemoryChange(
           spool.id,
@@ -616,6 +594,7 @@ export function SpoolEditorModal({
         onClose();
       }
     } catch (err) {
+      if (err instanceof StockChangedError) refreshConflict(err);
       setError(err instanceof Error ? err.message : '保存失败，请稍后重试。');
     } finally {
       setSaving(false);
@@ -633,12 +612,8 @@ export function SpoolEditorModal({
     setNotice('');
     try {
       const original = savedSpool.current || spool;
-      await onSaveConsumption(
-        original,
-        consumption.remaining,
-        consumption.reserved,
-      );
-      savedSpool.current = { ...original, netWeight: consumption.remaining };
+      if (baseline && gross !== baseline.gross && !await confirmWeightDraft('consume')) return;
+      savedSpool.current = await onSaveConsumption(original, consumption);
       setCurrentWeight(consumption.remaining);
       const nextGross = String(
         Math.max(0, consumption.remaining + tare.grams + extra.grams),
@@ -648,9 +623,15 @@ export function SpoolEditorModal({
       setConsumed('');
       setBaseline((current) => current && {
         ...current,
-        gross: nextGross,
+        tareId, extraId, gross: nextGross,
         reserveWeight: String(consumption.reserved),
       });
+      try {
+        await onWeightMemoryChange(spool.id, tare.id, extra.id, consumption.reserved);
+      } catch {
+        setError('余量已保存，但本盘预留未能保存。请勿重复扣减。');
+        return;
+      }
       if (basicDirty) {
         setTab('basic');
         setDropdown(null);
@@ -659,6 +640,7 @@ export function SpoolEditorModal({
         onClose();
       }
     } catch (err) {
+      if (err instanceof StockChangedError) refreshConflict(err);
       setError(err instanceof Error ? err.message : '保存失败，请稍后重试。');
     } finally {
       setSaving(false);
@@ -675,6 +657,7 @@ export function SpoolEditorModal({
       else await onDelete(original);
       onClose();
     } catch (err) {
+      if (err instanceof StockChangedError) refreshConflict(err);
       setError(err instanceof Error ? err.message : '操作失败，请稍后重试。');
     } finally {
       setActionPending(null);
@@ -1028,9 +1011,8 @@ export function SpoolEditorModal({
                     accessibilityLabel="整盘总重，单位克"
                     editable={!saving && !actionPending}
                     keyboardType="number-pad"
-                    maxLength={5}
                     onChangeText={(value) => {
-                      setGross(normalizeIntegerInput(value));
+                      setGross(value);
                       setError('');
                     }}
                     placeholder="972"
@@ -1102,9 +1084,8 @@ export function SpoolEditorModal({
                     accessibilityLabel="本盘预留重量，单位克"
                     editable={!saving && !actionPending}
                     keyboardType="number-pad"
-                    maxLength={5}
                     onChangeText={(value) => {
-                      setReserveWeight(normalizeIntegerInput(value));
+                      setReserveWeight(value);
                       setError('');
                     }}
                     placeholder="0"
@@ -1152,9 +1133,8 @@ export function SpoolEditorModal({
                     accessibilityLabel="本次打印消耗，单位克"
                     editable={!saving && !actionPending}
                     keyboardType="number-pad"
-                    maxLength={5}
                     onChangeText={(value) => {
-                      setConsumed(normalizeIntegerInput(value));
+                      setConsumed(value);
                       setError('');
                     }}
                     placeholder="例如 60"
@@ -1171,9 +1151,8 @@ export function SpoolEditorModal({
                     accessibilityLabel="本盘预留重量，单位克"
                     editable={!saving && !actionPending}
                     keyboardType="number-pad"
-                    maxLength={5}
                     onChangeText={(value) => {
-                      setReserveWeight(normalizeIntegerInput(value));
+                      setReserveWeight(value);
                       setError('');
                     }}
                     placeholder="例如 1"
@@ -1311,7 +1290,7 @@ export function SpoolEditorModal({
                 ? '名称和备注始终同时写入'
                 : tab === 'weight'
                   ? '保存后立即同步云端'
-                  : '本次消耗与本盘预留会一起保存在本机，余量同步云端'}
+                  : '本盘预留保存在本机，余量同步云端'}
             </Text>
             <Pressable
               accessibilityLabel={

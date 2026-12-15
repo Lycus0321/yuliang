@@ -1,4 +1,5 @@
 import { chromium } from 'playwright';
+import { screenshotPath } from './screenshot-path.mjs';
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -14,7 +15,7 @@ await page.getByPlaceholder('例如 SUNLU', { exact: true }).fill('TEST BRAND');
 await page.getByPlaceholder('例如 PLA+', { exact: true }).fill('TEST TYPE');
 await page.getByPlaceholder('#RRGGBB').fill('#00FF00');
 await page.locator('textarea').fill('CODEX 写入测试');
-await page.screenshot({ path: 'artifacts-edit-mobile.png', fullPage: true });
+await page.screenshot({ path: screenshotPath('app', 'edit-mobile.png'), fullPage: true });
 
 await page.getByText('保存并验证').click();
 await page.waitForTimeout(500);
