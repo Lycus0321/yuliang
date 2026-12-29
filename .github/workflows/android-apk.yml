@@ -94,7 +94,8 @@ jobs:
             --ks-pass env:ANDROID_STORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
             --v4-signing-enabled false --out "$apk" android/app/build/outputs/apk/release/app-release.apk
           certs=$("$signer" verify --verbose --print-certs "$apk")
-          digest=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' <<< "$certs")
+          grep -Fxq 'Number of signers: 1' <<< "$certs"
+          digest=$(awk '/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest:/ {print tolower($NF)}' <<< "$certs" | sort -u)
           if [[ "${digest,,}" != "${EXPECTED_CERT,,}" ]] || grep -Eiq 'CN[[:space:]]*=[[:space:]]*Android Debug' <<< "$certs"; then
             echo "::error::Unexpected or debug signing certificate."
             exit 1
