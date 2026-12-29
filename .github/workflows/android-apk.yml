@@ -93,9 +93,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-latest
-          name: 余量 Android 测试版 ${{ steps.release_meta.outputs.version }}
+          name: 余量 Android ${{ steps.release_meta.outputs.version }}
           body_path: release-body.md
-          prerelease: true
-          make_latest: false
+          prerelease: false
+          make_latest: true
           overwrite_files: true
           files: artifacts/*
