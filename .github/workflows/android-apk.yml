@@ -2,6 +2,11 @@ name: Build Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      release_notes:
+        description: 本次更新说明（留空时使用最近一次提交说明）
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -46,6 +51,36 @@ jobs:
           cp android/app/build/outputs/apk/release/app-release.apk artifacts/yuliang-android.apk
           sha256sum artifacts/yuliang-android.apk > artifacts/yuliang-android.apk.sha256
 
+      - name: Prepare release notes
+        id: release_meta
+        env:
+          RELEASE_NOTES: ${{ github.event.inputs.release_notes }}
+        run: |
+          VERSION=$(node -p "require('./app.json').expo.version")
+          VERSION_CODE=$(node -p "require('./app.json').expo.android.versionCode")
+          COMMIT_SHA=$(git rev-parse --short=7 HEAD)
+          COMMIT_SUBJECT=$(git log -1 --pretty=%s)
+          BUILT_AT=$(date -u +'%Y-%m-%d %H:%M UTC')
+          NOTES="${RELEASE_NOTES:-$COMMIT_SUBJECT}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          {
+            echo "### 余量 Android ${VERSION}（versionCode ${VERSION_CODE}）"
+            echo ""
+            echo "- 应用版本：\`${VERSION}\`"
+            echo "- versionCode：\`${VERSION_CODE}\`"
+            echo "- Commit：\`${COMMIT_SHA}\`"
+            echo "- 构建时间：${BUILT_AT}"
+            echo ""
+            echo "#### 本次更新"
+            echo ""
+            printf '%s\n' "$NOTES"
+            echo ""
+            echo "Android 端直接连接拓竹 API，不依赖 Cloudflare Worker。"
+            echo ""
+            echo "安装包与 SHA-256 校验文件见下方 Assets。"
+          } > release-body.md
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -58,11 +93,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-latest
-          name: 余量 Android 测试版
-          body: |
-            由 GitHub Actions 自动构建的 Android 测试 APK。
-
-            Android 端直接连接拓竹 API，不依赖 Cloudflare Worker。
+          name: 余量 Android 测试版 ${{ steps.release_meta.outputs.version }}
+          body_path: release-body.md
           prerelease: true
           make_latest: false
           overwrite_files: true
