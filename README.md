@@ -4,10 +4,10 @@
 
 [![GitHub](https://img.shields.io/badge/GitHub-Open%20Source-1D1D1F?logo=github)](https://github.com/Lycus0321/yuliang)
 [![PWA](https://img.shields.io/badge/PWA-在线体验-236B55)](https://yuliang.lykkk.fun)
-[![Android](https://img.shields.io/badge/Android-下载%20APK-3DDC84?logo=android&logoColor=white)](https://github.com/Lycus0321/yuliang/releases/tag/android-latest)
+[![Android](https://img.shields.io/badge/Android-下载%20APK-3DDC84?logo=android&logoColor=white)](https://github.com/Lycus0321/yuliang/releases/latest)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Web%20Only-F38020?logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
 
-**当前版本：`1.1.20`　Android：`versionCode 32`**
+**源码版本：`1.1.21`　Android：`versionCode 33`（已发布版本以 [Latest Release](https://github.com/Lycus0321/yuliang/releases/latest) 为准）**
 
 <p align="center">
   <img src="./docs/screenshots/library.png" width="300" alt="耗材库">
@@ -22,7 +22,7 @@
 
 拓竹官方对耗材余量的统计依赖 RFID 和估算数据，第三方耗材通常无法自动统计，估算值也可能与实际剩余量产生偏差。
 
-“余量”通过电子秤获取准确重量，自动扣除空盘皮重和其他附加重量，再把计算结果同步回拓竹云端：
+用电子秤称出整盘总重，手动输入“余量”（不直连电子秤）。应用自动扣除空盘皮重和其他附加重量，确认保存后同步至拓竹云端：
 
 ```text
 整盘总重 - 空盘皮重 - 其他重量 = 耗材剩余净重
@@ -36,7 +36,7 @@
 > 本项目不读取其他品牌打印机的耗材数据，也不接管打印机本地 MQTT。
 
 > [!IMPORTANT]
-> **只有自行部署 Web/PWA 时才需要 Cloudflare。**
+> **只有自行部署 Web/PWA 时才需要自己的 Cloudflare 账号。**
 >
 > 如果只使用 Android APK，不需要 Cloudflare 账号、Worker、自定义域名或 `SESSION_SECRET`。APK 会直接连接拓竹 API。
 
@@ -50,14 +50,23 @@
 - 支持空盘皮重和其他重量，例如配重环、转接件。
 - 总重、皮重和附加重量仅接受整数克重。
 - 实时校验空值、负数、超重和总重小于皮重的情况。
-- 「打印记录 → 获取打印记录」手动读取拓竹云端任务。成功任务按材料预填切片预估克数；失败或取消的任务须手填实际用量，0 g 选「仅记录」。不自动获取、匹配料盘或扣库存。
-- 核对耗材时，已装入 AMS 的料盘置顶，显示打印机和槽位。其他料盘按耗材库的材料类型分组。
-- 逐项选择料盘、核对剩余克数并确认后才改库存。修正只处理差额，撤销返还已扣重量。写入中断后先刷新余量核对，不会自动重试。已经重新称重或在其他端处理过的任务，请选「仅记录」或「忽略」。
-- Web 记账状态按地区、登录账号和任务编号保存在 Worker 的 Durable Object 中（材料明细标识、料盘编号、克数和处理状态）；原生端只保存在本机，清除应用数据会丢失。**Web 与 App 以及不同原生设备之间不共享防重复记录。**
 - 每个料盘按账号记住皮重、其他重量和打印预留。无法确定所属账号的旧版料盘配置保留在导出数据中，需在当前账号下重新选择一次。
 - 记消耗按「当前余量 − 打印消耗 − 本盘预留」计算。保存前重新读取库存，发现余量变化时保留输入并暂停写入，核对后可再保存。
 - 支持标记耗材已用尽或从拓竹云端删除。
 - API 超时、读取失败和保存失败均有明确提示。
+
+### 打印记录
+
+- 「打印记录 → 获取打印记录」手动读取拓竹云端任务。成功任务按材料预填切片预估克数；失败或取消的任务须手填实际用量，0 g 选「仅记录」。不自动获取、匹配料盘或扣库存。
+- 核对耗材时，已装入 AMS 的料盘置顶，显示打印机和槽位。其他料盘按耗材库的材料类型分组。
+- 逐项选择料盘、核对剩余克数并确认后才改库存。修正只处理差额，撤销返还已扣重量。写入中断后先刷新余量核对，不会自动重试。已经重新称重或在其他端处理过的任务，请选「仅记录」或「忽略」。
+- Web 记账状态按地区、登录账号和任务编号保存在 Worker 的 Durable Object 中（材料明细标识、料盘编号、克数和处理状态）；原生端只保存在本机，清除应用数据会丢失。**Web 与 App 以及不同原生设备之间不共享防重复记录。**
+- 新扣减只列出有可用余量的料盘。云端材料变化后，按原材料和原料盘核对；清空原记录后再处理新明细。若原料盘已移除，只有确认未写入时才能解除待核对。
+
+<p align="center">
+  <img src="./docs/screenshots/prints.png" width="300" alt="打印任务与记账状态">
+  <img src="./docs/screenshots/print-ams.png" width="300" alt="核对用量时选择 AMS 料盘">
+</p>
 
 ### 耗材库
 
@@ -111,9 +120,9 @@
 - 登录过期时提示重新登录，退出账号后清除组件中的料盘数据。
 - 小组件需要重新构建并安装原生 APK；Expo Go 和仅更新 JavaScript 无法新增桌面组件。
 
-### 小米 HyperOS 小部件测试版
+### 小米 HyperOS 小部件（可选构建）
 
-生成 Android 工程前设置 `YULIANG_HYPEROS_WIDGET=1`，再运行 `npx expo prebuild --platform android --no-install` 并构建 APK。默认构建保留三个安卓入口；测试版另注册独立进程的「耗材余量」4×2。
+生成 Android 工程前设置 `YULIANG_HYPEROS_WIDGET=1`，再运行 `npx expo prebuild --platform android --no-install` 并构建 APK。默认构建保留三个安卓入口；启用该选项后另注册独立进程的「耗材余量」4×2。
 
 登录同步后，在「设置 → 数据管理 → 桌面小部件」请求添加。能否直接添加由桌面决定。卡片在切换 AMS 或收到曝光刷新时只读取本地快照。添加小米组件并同步后，应用会安排联网时每 30 分钟一次的后台同步，实际时间取决于系统调度。退出登录或移除最后一个小米组件会取消任务。
 
@@ -129,6 +138,13 @@ node scripts/verify-android-widget-bundle.mjs
 APP_URL=http://localhost:8081 node scripts/verify-widget-ui.mjs
 ```
 
+Windows PowerShell 将最后一条拆成：
+
+```powershell
+$env:APP_URL = "http://localhost:8081"
+node scripts/verify-widget-ui.mjs
+```
+
 ### PWA 与移动端
 
 - PWA 支持安装、独立窗口和自动更新。
@@ -136,7 +152,7 @@ APP_URL=http://localhost:8081 node scripts/verify-widget-ui.mjs
 - 适配安全区域和 Android 软键盘。
 - 弹层正文可滚动，底部操作区固定。
 - Android 返回键优先关闭下拉框和弹层。
-- 本地偏好使用 AsyncStorage，凭据使用 SecureStore。
+- 本地偏好使用 AsyncStorage；原生端凭据使用 SecureStore。
 
 ### 数据导入导出
 
@@ -154,7 +170,7 @@ APP_URL=http://localhost:8081 node scripts/verify-widget-ui.mjs
 | 客户端 | Expo、React Native、React Native Web、TypeScript |
 | Web/PWA | Service Worker、Web App Manifest、Cloudflare Workers |
 | Android/iOS | Expo、Expo SecureStore |
-| 云端代理 | Cloudflare Workers、Workers Static Assets、Rate Limiting binding |
+| 云端服务 | Cloudflare Workers、Durable Object、Workers Static Assets（可选）、Rate Limiting binding |
 | 本地数据 | AsyncStorage、SecureStore |
 | 自动化 | GitHub Actions、Playwright |
 
@@ -169,15 +185,26 @@ Android / iOS
   -> api.bambulab.cn / api.bambulab.com
 ```
 
-Web 端 Token 只保存在 Worker 加密的 HttpOnly Cookie 中，不进入浏览器 JavaScript。Android/iOS 会话保存在系统安全存储中。
+Web 端会话由 Worker 管理；Android/iOS 令牌保存在系统安全存储中。
 
 ## 在线体验
 
 - PWA：<https://yuliang.lykkk.fun>
-- Android APK：<https://github.com/Lycus0321/yuliang/releases/tag/android-latest>
+- Android APK：<https://github.com/Lycus0321/yuliang/releases/latest>
 - 源码：<https://github.com/Lycus0321/yuliang>
 
-Android APK 无需部署 Cloudflare，安装后可直接登录拓竹账号使用。
+Android 7.0 及以上可用，无需部署 Cloudflare。请从最新 Release 的 Assets 下载 `yuliang-android.apk` 和 `yuliang-android.apk.sha256`。
+
+同包名、同签名且版本号不回退时可覆盖安装。**从旧调试签名迁移到正式签名时无法直接覆盖**，先导出偏好、另行记录已处理的打印任务再卸载旧版。卸载会清除本机打印记账记录，偏好 JSON 无法恢复它们。
+
+安装前在下载目录核对 SHA-256，结果应与校验文件首列一致（不区分大小写）。旧版校验文件中的 `artifacts/` 是构建目录，手动比较时只看首列。
+
+```powershell
+Get-FileHash .\yuliang-android.apk -Algorithm SHA256
+Get-Content .\yuliang-android.apk.sha256
+```
+
+Linux 使用 `sha256sum yuliang-android.apk`，macOS 使用 `shasum -a 256 yuliang-android.apk`。
 
 应用提供演示模式，可以在不登录拓竹账号的情况下查看主要界面和交互。
 
@@ -206,7 +233,7 @@ npm ci
 npm run build:web
 ```
 
-本地 Worker 需要 `SESSION_SECRET`。在仓库的 `worker/.dev.vars` 中写入：
+本地 Worker 需要 `SESSION_SECRET`。可从 `worker/.dev.vars.example` 复制为 `worker/.dev.vars`，再写入：
 
 ```text
 SESSION_SECRET="replace-with-a-long-random-string"
@@ -214,7 +241,7 @@ SESSION_SECRET="replace-with-a-long-random-string"
 
 `.dev.vars` 已被 `.gitignore` 忽略，不要提交真实密钥。
 
-分别启动 Worker 和 Expo：
+分别在两个终端启动 Worker 和 Expo：
 
 ```bash
 npm run worker:dev
@@ -228,40 +255,43 @@ Expo Web：http://localhost:8081
 Worker：http://localhost:8787
 ```
 
-Expo Web 在 `8081` 端口运行时会自动把 `/api/*` 请求转发到本地 Worker 的 `8787` 端口。
+Expo Web 运行在 `8081` 端口时，前端会把 `/api/*` 请求直接发往 `http://<当前主机>:8787`，不是 Expo 代理转发；Worker 已允许 localhost 开发环境跨域。其他端口默认请求同源 `/api/*`。
 
 ## 自部署到 Cloudflare
 
-PWA 的登录、会话和拓竹 API 代理依赖 Cloudflare Workers。Android/iOS 原生端直接连接拓竹 API，不依赖 Worker。
+Web/PWA 的登录、会话、API 代理和打印记账依赖 Cloudflare Worker；页面本身可以由自建服务器或 Workers Static Assets 托管。Android/iOS 原生端直接连接拓竹 API，不依赖 Worker。
 
-### 当前站点的部署方式
+### 方式一：当前线上配置（自建静态服务器 + Worker API）
 
 `yuliang.lykkk.fun` 的网页由自建服务器提供，DNS 记录需开启 Cloudflare 代理。`worker/wrangler.jsonc` 只将 `yuliang.lykkk.fun/api/*` 路由到 `yuliang-filament`。保留现有 DNS 记录和 `SESSION_SECRET`，不要把整个域名绑定为 Worker 自定义域名。
 
-运行 `npm run build:web` 和 `npm run worker:deploy` 更新 Worker。首页仍由服务器提供，前端改动需要单独更新服务器上的静态文件。部署后检查 `/api/health` 是否返回 `{"ok":true}`，仅检查首页无法判断登录接口是否正常。
+先运行 `npm run build:web` 确保 `dist/web` 存在，再运行 `npm run worker:deploy` 更新 Worker；首页仍由自建服务器提供，前端改动需要把新的 `dist/web` 单独同步到服务器。部署后检查 `/api/health` 是否返回 `{"ok":true}`，仅检查首页无法判断登录接口是否正常。
 
-以下步骤演示由 Cloudflare 同时托管网页和 API 的独立部署方式。
+### 方式二：独立部署（Cloudflare 同时托管网页和 API）
 
-### 1. 创建所需资源
+以下步骤演示由 Cloudflare Workers + Static Assets 同时托管网页和 API。它与当前线上配置不同：示例使用整站 `custom_domain`，当前仓库配置使用 `zone_name` 路由且只接管 `/api/*`。
+
+#### 1. 创建所需资源
 
 | 资源 | 是否必需 | 说明 |
 |---|---|---|
 | Cloudflare Worker | 是 | 提供 `/api/*` 代理并托管 PWA |
 | Workers Static Assets | 是 | 通过 `ASSETS` binding 自动托管 `dist/web` |
+| Durable Object（SQLite） | 是 | 由迁移自动创建，串行处理 Web 料盘写入并保存打印记账状态 |
 | `SESSION_SECRET` | 是 | 加密 Web 会话 Cookie 的 Worker Secret |
 | Rate Limiting binding | 推荐 | 限制登录、验证码和 TFA 尝试频率 |
 | Custom Domain | 可选 | 使用自己的域名访问 PWA |
 | D1 / KV / R2 / Queues | 否 | 当前项目不使用这些资源 |
 
-### 2. 登录 Cloudflare
+#### 2. 登录 Cloudflare
 
 ```bash
 npx wrangler login
 ```
 
-### 3. 修改 Worker 配置
+#### 3. 修改 Worker 配置
 
-部署前编辑 `worker/wrangler.jsonc`。至少需要修改 Worker 名称和域名：
+如果按本方式独立部署，编辑 `worker/wrangler.jsonc`，至少修改 Worker 名称和域名：
 
 ```jsonc
 {
@@ -311,7 +341,7 @@ npx wrangler login
 
 PWA 必须与 Worker API 保持同源。当前 Worker 只允许 localhost 开发环境跨域，不建议把前端单独部署到另一个域名后调用该 Worker。
 
-### 4. 配置会话密钥
+#### 4. 配置会话密钥
 
 生成一个足够长的随机密钥。
 
@@ -337,7 +367,7 @@ npx wrangler secret put SESSION_SECRET --config worker/wrangler.jsonc
 
 不要把 `SESSION_SECRET` 写进 `wrangler.jsonc`、README 或任何提交到仓库的文件。更换该密钥会使现有 Web 登录会话全部失效。
 
-### 5. 构建并部署
+#### 5. 构建并部署
 
 ```bash
 npm run build:web
@@ -356,7 +386,9 @@ curl https://filament.example.com/api/health
 {"ok":true}
 ```
 
-### 6. 常见问题
+Windows PowerShell 可使用 `Invoke-RestMethod https://filament.example.com/api/health` 或 `curl.exe`。
+
+#### 6. 常见问题
 
 **页面能打开，但登录或读取耗材报错**
 
@@ -372,21 +404,28 @@ npx wrangler tail --config worker/wrangler.jsonc
 
 **修改了前端但线上没有变化**
 
-先重新执行 `npm run build:web`，再执行 `npm run worker:deploy`。只运行 `worker:deploy` 不会重新生成 Web 静态文件。
+独立部署方式下，先重新执行 `npm run build:web`，再执行 `npm run worker:deploy`；当前站点方式下，还需要把新的 `dist/web` 同步到自建服务器。只运行 `worker:deploy` 不会重新生成 Web 静态文件。
 
 **是否需要配置 `EXPO_PUBLIC_API_BASE`**
 
-不需要。Web/PWA 使用当前域名下的同源 `/api/*`，Android/iOS 直接连接拓竹 API。
+正式部署不需要。Web/PWA 使用当前域名下的同源 `/api/*`；Android/iOS 直接连接拓竹 API。
 
 ## Android APK
 
-Android APK 通过 GitHub Actions 手动构建，不依赖 Cloudflare：
+仅在 `master` 分支手动触发。发布前同步更新 `package.json`、`package-lock.json` 和 `app.json` 的版本，递增 `android.versionCode`。
+
+在 GitHub Actions 仓库设置中配置已有的正式签名材料，不要提交到仓库：
+
+- Secrets：`ANDROID_KEYSTORE_BASE64`（密钥库的 Base64）、`ANDROID_STORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。
+- Variables：`ANDROID_CERT_SHA256`（正式签名证书的 SHA-256，64 位十六进制，不带冒号，不是 APK 文件哈希）。
+
+缺少配置、证书指纹不匹配或检测到调试签名时，工作流不会上传安装包或发布 Release。
 
 ```bash
 gh workflow run android-apk.yml --ref master
 ```
 
-工作流会生成 `yuliang-android.apk` 和对应的 SHA-256 文件，并发布到 `android-latest` Release。
+工作流使用构建提交创建 `v<version>` 标签（例如 `v1.1.21`），已有标签不覆盖。Latest Release 包含 APK 和按文件名生成的 SHA-256 校验文件。更新说明来自 `docs/releases/v<version>.md`，可通过 `release_notes` 补充；两者均缺省时使用最近一次提交标题。
 
 本地验证 Android Bundle：
 
@@ -401,31 +440,34 @@ npm run export:android
 
 ## 验证
 
+### 基础检查
+
 ```bash
 npx tsc --noEmit
 npm run worker:typecheck
 node scripts/verify-weight-concurrency.mjs
 node scripts/verify-preferences.mjs
+node scripts/verify-print-tasks.mjs
+node scripts/verify-widget.mjs
 npx expo-doctor
 npm run build:web
 npm run export:android
 ```
 
-Playwright 回归脚本覆盖：
-
-- 登录、演示模式和会话恢复。
-- 耗材库筛选、排序、分类折叠和视图切换。
-- 料盘编辑、整数称重和未保存保护。
-- 品牌、型号、颜色联动。
-- 耗材目录与皮重统一管理。
-- RFID 安全模式和强制修改。
-- 标记用尽、删除确认和已用尽筛选。
-- JSON 导入导出与错误处理。
-- Android、平板和桌面响应式布局。
-
-运行回归前需要先启动 Web 服务：
+构建 release APK 后，再检查 Android 小组件是否实际打进包：
 
 ```bash
+node scripts/verify-android-widget-bundle.mjs
+```
+
+### Playwright 回归
+
+覆盖登录、演示模式、耗材库、编辑、称重、目录、RFID、JSON 导入导出和响应式布局。
+
+先分别在两个终端启动 `npm run worker:dev` 和 `npm run web`，再指定页面地址。Windows PowerShell：
+
+```powershell
+$env:APP_URL = "http://localhost:8081"
 node scripts/verify-app.mjs
 node scripts/verify-regressions.mjs
 node scripts/verify-settings.mjs
@@ -436,45 +478,52 @@ node scripts/verify-review-regressions.mjs
 node scripts/verify-save-integrity.mjs
 ```
 
+macOS/Linux/Git Bash 将第一行替换为 `export APP_URL=http://localhost:8081`。
+
+`scripts/` 还包含登录、打印记录、PWA、小组件和原型专项脚本。部分脚本默认端口或依赖不同（如 `8787`、`8150`、`8082`、`4173`），运行前查看脚本顶部的地址和启动说明。
+
 ## 项目结构
 
 ```text
 yuliang/
 ├── .github/workflows/     GitHub Actions Android 构建
-├── artifacts/             本地产物，Git 忽略
-│   ├── archive/           历史截图和构建归档
-│   ├── logs/              本地日志
-│   └── screenshots/       Playwright 截图，按功能分组
-├── assets/                应用图标和启动图
-├── dist/                  当前构建，Git 忽略
-│   ├── web/               PWA 与 Worker 静态资源
-│   └── android/           Android 验证包（JS 与资源）
+├── assets/                应用图标、启动图和小组件预览图
 ├── docs/screenshots/      README 使用的正式截图
-├── plugins/               Expo 配置插件与原生小组件
+├── plugins/               Expo 配置插件
+│   └── widget-native/     Android 原生小组件资源与 HyperOS 兼容实现
 ├── prototype/             界面原型
 ├── public/                PWA Manifest、Service Worker 和图标
-├── scripts/               Playwright 验证与 PWA 构建脚本
+├── scripts/               构建、静态检查和 Playwright 验证脚本
 ├── src/
+│   ├── app/               Expo Router 入口与页面路由
 │   ├── components/        编辑、称重、颜色和目录管理组件
-│   ├── screens/           登录、耗材库、耗材目录和偏好设置
+│   ├── screens/           登录、耗材库、打印记录和偏好设置
+│   ├── widgets/           Android 小组件渲染、存储和后台任务
 │   ├── api.ts             Worker / 原生 API 客户端
+│   ├── consumption.ts     消耗计算
+│   ├── printHistory.ts    打印记录状态与核对逻辑
+│   ├── printTasks.ts      拓竹打印任务解析
 │   ├── preferences.ts     本地偏好模型与持久化
 │   ├── preferencesCatalog.ts 目录、皮重和颜色匹配规则
+│   ├── spoolGroups.ts     AMS 置顶与材料类型分组
 │   └── storage.ts         会话与重量记忆存储
 ├── worker/
-│   ├── src/index.ts       Cloudflare Worker
+│   ├── src/index.ts       Cloudflare Worker、API 代理和 Durable Object
 │   └── wrangler.jsonc     Worker、静态资源、路由和限流配置
 ├── App.tsx                应用入口与全局状态
 ├── app.json               Expo 和原生端配置
+├── eas.json               EAS 构建配置
 └── package.json
 ```
 
+`android/`、`dist/`、`artifacts/`、`.expo/`、`.wrangler/` 和 `node_modules/` 为生成目录或本地产物，均不纳入版本管理。
+
 ## 安全与隐私
 
-- Web Token 不写入 localStorage，也不暴露给页面 JavaScript。
-- Worker 使用 AES-GCM 加密会话，并通过 HttpOnly Cookie 传输。
+- Web 端拓竹访问令牌由 Worker 使用 AES-GCM 加密后写入 HttpOnly Cookie，不暴露给页面 JavaScript。
+- Web 端 `localStorage` 不保存拓竹访问令牌；其中的会话记录仅包含地区、邮箱和演示标记等元数据。
 - Android/iOS 令牌保存在系统安全存储中。
-- 项目不建立自有业务数据库。
+- 项目不建立自建业务数据库；Web 打印记账状态使用 Cloudflare Durable Object（SQLite）保存。
 - 项目不读取或接管打印机本地 MQTT。
 - JSON 导出的本地偏好不包含账号凭据。
 - 请只使用自己的 Bambu 账号，并自行评估非官方接口的使用风险。
@@ -496,7 +545,7 @@ yuliang/
 - Issue：<https://github.com/Lycus0321/yuliang/issues>
 - Pull Request：<https://github.com/Lycus0321/yuliang/pulls>
 
-提交前建议至少执行 TypeScript、Worker 类型检查和 Web 构建。
+提交前至少执行 `npx tsc --noEmit`、`npm run worker:typecheck` 和 `npm run build:web`。
 
 ## License
 

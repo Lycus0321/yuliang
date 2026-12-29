@@ -1,5 +1,5 @@
 import { BambuApiError, getSpools, updateSpool } from './api';
-import { checkedRemaining, StockChangedError, type ConsumptionResult } from './consumption';
+import { checkedRemaining, MissingSpoolError, StockChangedError, type ConsumptionResult } from './consumption';
 import type { Session, Spool } from './types';
 import { sessionOwner } from './widgets/model';
 
@@ -27,7 +27,7 @@ export async function saveSpoolWeight(
     await previous;
     const list = session.demo ? await readDemo() : await getSpools(session);
     const current = list.find((item) => item.id === original.id);
-    if (!current) throw new Error('该料盘已移除，无法保存。');
+    if (!current) throw new MissingSpoolError();
     if (typeof draft === 'number' && current.netWeight !== original.netWeight) {
       throw new StockChangedError(current, original.netWeight ?? 0, current.netWeight ?? 0);
     }

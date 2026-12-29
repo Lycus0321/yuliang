@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_notes:
-        description: 本次更新说明（留空时使用最近一次提交说明）
+        description: 补充更新说明（留空时使用版本说明文件）
         required: false
         type: string
 
@@ -13,6 +13,8 @@ permissions:
 
 jobs:
   build-apk:
+    if: github.ref == 'refs/heads/master'
+    concurrency: android-release
     runs-on: ubuntu-latest
     env:
       CI: "1"
@@ -20,12 +22,33 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
+
+      - name: Check version and release tag
+        id: release_meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./app.json').expo.version")
+          CODE=$(node -p "require('./app.json').expo.android.versionCode")
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$CODE" =~ ^[1-9][0-9]*$ ]]
+          node -e "const v=require('./app.json').expo.version; const lock=require('./package-lock.json'); if ([require('./package.json').version,lock.version,lock.packages[''].version].some(n=>n!==v)) process.exit(1)"
+          TAG="v$VERSION"
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$TAG" <<< "$tags"; then
+            echo "::error::Tag $TAG already exists. Bump the version instead of replacing a release."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "version_code=$CODE" >> "$GITHUB_OUTPUT"
 
       - name: Setup Java
         uses: actions/setup-java@v5
@@ -45,57 +68,79 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease -x lint -x test
 
-      - name: Prepare APK
+      - name: Sign and verify distribution APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EXPECTED_CERT: ${{ vars.ANDROID_CERT_SHA256 }}
         run: |
+          set -euo pipefail
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ANDROID_STORE_PASSWORD" || -z "$ANDROID_KEY_ALIAS" || -z "$ANDROID_KEY_PASSWORD" || ! "$EXPECTED_CERT" =~ ^[0-9A-Fa-f]{64}$ ]]; then
+            echo "::error::Missing Android signing secrets or invalid ANDROID_CERT_SHA256. Refusing to distribute a debug APK."
+            exit 1
+          fi
+          umask 077
+          store=$(mktemp "$RUNNER_TEMP/release.XXXXXXXX")
+          trap 'rm -f "$store"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$store"
+          unset ANDROID_KEYSTORE_BASE64
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          test -x "$signer"
           mkdir -p artifacts
-          cp android/app/build/outputs/apk/release/app-release.apk artifacts/yuliang-android.apk
-          sha256sum artifacts/yuliang-android.apk > artifacts/yuliang-android.apk.sha256
+          apk=artifacts/yuliang-android.apk
+          "$signer" sign --ks "$store" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_STORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --v4-signing-enabled false --out "$apk" android/app/build/outputs/apk/release/app-release.apk
+          certs=$("$signer" verify --verbose --print-certs "$apk")
+          digest=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' <<< "$certs")
+          if [[ "${digest,,}" != "${EXPECTED_CERT,,}" ]] || grep -Eiq 'CN[[:space:]]*=[[:space:]]*Android Debug' <<< "$certs"; then
+            echo "::error::Unexpected or debug signing certificate."
+            exit 1
+          fi
+          cd artifacts
+          sha256sum yuliang-android.apk > yuliang-android.apk.sha256
+          sha256sum -c yuliang-android.apk.sha256
 
       - name: Prepare release notes
-        id: release_meta
         env:
-          RELEASE_NOTES: ${{ github.event.inputs.release_notes }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+          VERSION: ${{ steps.release_meta.outputs.version }}
+          CODE: ${{ steps.release_meta.outputs.version_code }}
+          CERT: ${{ vars.ANDROID_CERT_SHA256 }}
         run: |
-          VERSION=$(node -p "require('./app.json').expo.version")
-          VERSION_CODE=$(node -p "require('./app.json').expo.android.versionCode")
-          COMMIT_SHA=$(git rev-parse --short=7 HEAD)
-          COMMIT_SUBJECT=$(git log -1 --pretty=%s)
-          BUILT_AT=$(date -u +'%Y-%m-%d %H:%M UTC')
-          NOTES="${RELEASE_NOTES:-$COMMIT_SUBJECT}"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
           {
-            echo "### 余量 Android ${VERSION}（versionCode ${VERSION_CODE}）"
-            echo ""
-            echo "- 应用版本：\`${VERSION}\`"
-            echo "- versionCode：\`${VERSION_CODE}\`"
-            echo "- Commit：\`${COMMIT_SHA}\`"
-            echo "- 构建时间：${BUILT_AT}"
-            echo ""
-            echo "#### 本次更新"
-            echo ""
-            printf '%s\n' "$NOTES"
-            echo ""
-            echo "Android 端直接连接拓竹 API，不依赖 Cloudflare Worker。"
-            echo ""
-            echo "安装包与 SHA-256 校验文件见下方 Assets。"
+            echo "Android 7.0+ · versionCode $CODE · [构建提交](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)"
+            echo
+            echo "### 本次更新"
+            echo
+            if [[ -s "docs/releases/v$VERSION.md" ]]; then
+              cat "docs/releases/v$VERSION.md"
+            elif [[ -z "$RELEASE_NOTES" ]]; then
+              git log -1 --pretty=%s
+            fi
+            printf '\n%s\n\n' "$RELEASE_NOTES"
+            cat docs/releases/android-install.md
+            printf '\n签名证书 SHA-256：`%s`\n' "$CERT"
           } > release-body.md
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: yuliang-android-apk
-          path: artifacts/*
+          path: |
+            artifacts/yuliang-android.apk
+            artifacts/yuliang-android.apk.sha256
           if-no-files-found: error
 
       - name: Publish APK release
-        if: github.ref == 'refs/heads/master'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: android-latest
-          name: 余量 Android ${{ steps.release_meta.outputs.version }}
-          body_path: release-body.md
-          prerelease: false
-          make_latest: true
-          overwrite_files: true
-          files: artifacts/*
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release_meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --latest \
+            --title "余量 Android $VERSION" --notes-file release-body.md \
+            artifacts/yuliang-android.apk artifacts/yuliang-android.apk.sha256

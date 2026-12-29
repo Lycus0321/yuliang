@@ -20,6 +20,8 @@ artifacts-*.png
 .kotlin/
 *.orig.*
 *.jks
+*.keystore
+*.pfx
 *.p8
 *.p12
 *.key

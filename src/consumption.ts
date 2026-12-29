@@ -65,6 +65,12 @@ export function validateConsumption(
   };
 }
 
+export class MissingSpoolError extends Error {
+  constructor() {
+    super('该料盘已移除，未写入库存。请刷新耗材库。');
+  }
+}
+
 export class StockChangedError extends Error {
   constructor(readonly spool: Spool, previous: number, current: number) {
     super(`余量已从 ${previous} g 变为 ${current} g，本次未写入。请核对是否已记录，再决定是否保存。`);

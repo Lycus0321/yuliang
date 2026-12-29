@@ -16,7 +16,7 @@ function load(file, modules = {}) {
 const consumption = load('src/consumption.ts');
 const widgetModel = load('src/widgets/model.ts', { '../consumption': consumption });
 const { printSpoolGroups } = load('src/spoolGroups.ts', { './widgets/model': widgetModel });
-const loaded = { inPrinter: true, deviceName: 'X1', amsId: 0, slotId: 1, filamentType: 'PLA+' };
+const loaded = { netWeight: 100, inPrinter: true, deviceName: 'X1', amsId: 0, slotId: 1, filamentType: 'PLA+' };
 const choices = [
   { ...loaded, id: 1, amsType: 0 },
   { ...loaded, id: 2, slotId: 255, filamentType: 'PETG-CF' },
@@ -24,9 +24,11 @@ const choices = [
   { ...loaded, id: 4 },
   { ...loaded, id: 5, slotId: 0 },
   { ...loaded, id: 6, inPrinter: false },
-  { id: 7 },
+  { id: 7, netWeight: 10 },
   { ...loaded, id: 8, amsId: 128, slotId: 0 },
 ];
+choices.push({ ...loaded, id: 9, netWeight: 0 }, { id: 10 }, { id: 11, netWeight: -1 });
+assert.equal(printSpoolGroups(choices.slice(-3), 'X1').length, 0);
 const sections = printSpoolGroups(choices, 'X1');
 assert.deepEqual(JSON.parse(JSON.stringify(sections.map(([title, items]) => [title, items.map(s => s.id)]))), [
   ['已装入 AMS', [5, 4, 8, 3]], ['PLA', [1, 6]], ['PETG', [2]], ['其他', [7]],
@@ -83,6 +85,11 @@ assert.equal(printTasks(page).at(-1).id, '100');
 assert.equal(domain.nextPrintCursor(page), '51');
 assert.equal(domain.nextPrintCursor({ hits: page.hits.slice(1) }), undefined);
 
+const historical = domain.recordedTask(changedTask, note);
+assert.equal(signature(historical), signature(failure));
+assert.equal(domain.recordedTask(changedTask, { ...note, signature: 'invalid' }), undefined);
+const cleared = changeLog(note, { ...change, revision: note.revision, signature: signature(historical), action: { kind: 'reset' } });
+assert.equal(domain.hasMaterialConflict(changedTask, cleared), false);
 const store = new Map();
 const journal = new SpoolWrites({ storage: {
   get: async key => Array.isArray(key) ? new Map(key.filter(k => store.has(k)).map(k => [k, store.get(k)])) : store.get(key),
@@ -120,6 +127,17 @@ for (const amount of [-1, 1.5, NaN, 0, 101]) {
   await assert.rejects(applyPrintWeight(success, undefined, 0, first, amount, persist, save));
 }
 assert.equal(writes.length, 0);
+const { saveSpoolWeight } = load('src/saveSpoolWeight.ts', {
+  './consumption': consumption, './widgets/model': widgetModel,
+  './api': { getSpools: async () => [], updateSpool: async () => writes.push('unexpected') },
+});
+await assert.rejects(applyPrintWeight(failure, undefined, 0, first, 5, persist,
+  (spool, after) => saveSpoolWeight({ region: 'china', email: 'test@example.com' }, spool, after)),
+  consumption.MissingSpoolError);
+const unlocked = (await send({ ids: ['23'] })).logs['23'];
+assert.equal(unlocked.pending, undefined);
+assert.equal(unlocked.revision, 2);
+assert.equal(writes.length, 0);
 const duplicate = () => applyPrintWeight(success, undefined, 0, first, 23, persist, save);
 const results = await Promise.allSettled([duplicate(), duplicate()]);
 assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
@@ -149,6 +167,18 @@ assert.equal(first.netWeight, 100);
 assert.equal(second.netWeight, 10);
 assert.equal((await read()).entries[0], undefined);
 assert.equal((await read()).entries[1].grams, 10);
+// A removed cloud row still permits corrections on the original, now-empty spool.
+const reduced = { ...success, materials: [success.materials[0]] };
+const oldTask = domain.recordedTask(reduced, await read());
+assert.equal(signature(oldTask), signature(success));
+await assert.rejects(applyPrintWeight(reduced, await read(), 0, first, 5, persist, save));
+await applyPrintWeight(oldTask, await read(), 1, second, 20, persist, save);
+assert.equal(second.netWeight, 0);
+await applyPrintWeight(oldTask, await read(), 1, second, 0, persist, save);
+assert.equal(second.netWeight, 20);
+assert.equal(domain.hasMaterialConflict(reduced, await read()), false);
+await applyPrintWeight(reduced, await read(), 0, first, 5, persist, save);
+assert.equal(first.netWeight, 95);
 // Native journals survive reloading the module and are isolated by region and account.
 const local = new Map();
 function native() {

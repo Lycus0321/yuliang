@@ -30,6 +30,8 @@ export function printSpoolGroups(spools: Spool[], printer: string) {
   const loaded: Spool[] = [];
   const other: Spool[] = [];
   for (const spool of spools) {
+    const weight = spool.netWeight ?? 0;
+    if (!Number.isInteger(weight) || weight <= 0 || weight > 10000) continue;
     (isAmsSpool(spool) ? loaded : other).push(spool);
   }
   const device = (spool: Spool) => spool.deviceName || spool.devId || '';

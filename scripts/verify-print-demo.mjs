@@ -109,6 +109,69 @@ try {
   await nav('耗材库').click();
   await exact('812').first().waitFor();
   assert.deepEqual(errors, []);
+  // Exercise the real Web editor with a changed cloud task and a pre-existing journal.
+  const owner = { region: 'china', email: 'review@example.com' };
+  const oldSignature = JSON.stringify([['旧材料', '#101010', 20], ['旧副料', null, null]]);
+  const task = { id: '123', name: '核对测试', status: '已完成', printer: 'P1S',
+    materials: [{ name: '新材料', estimate: 30 }] };
+  let log = {
+    revision: 4, signature: oldSignature,
+    entries: { 0: { kind: 'saved', grams: 20, spoolId: 101, after: 0 }, 1: { kind: 'ignore' } },
+  };
+  const stock = { id: 101, displayName: '原料盘', filamentType: 'PLA', netWeight: 0, totalNetWeight: 1000 };
+  const updates = [];
+  const requests = [];
+  await page.addInitScript(account => {
+    localStorage.setItem('bambu-session-v1', JSON.stringify({ ...account, demo: false }));
+  }, owner);
+  await page.route('**/api/catalog', r => r.fulfill({ json: { catalog: [], presets: [] } }));
+  await page.route('**/api/spools', r => {
+    if (r.request().method() === 'GET') return r.fulfill({ json: { spools: [stock] } });
+    stock.netWeight = r.request().postDataJSON().netWeight;
+    updates.push(stock.netWeight);
+    return r.fulfill({ json: { ok: true } });
+  });
+  await page.route('**/api/print-tasks?*', r => r.fulfill({ json: { ...owner, tasks: [task], logs: { 123: log } } }));
+  await page.route('**/api/print-tasks/log', r => {
+    const { revision, signature, index, action } = r.request().postDataJSON();
+    requests.push([revision, signature, index, action.kind]);
+    if (action.kind === 'begin') log.pending = { ...action.plan, index, since: Date.now() };
+    if (action.kind === 'commit' || action.kind === 'reset') delete log.entries[index];
+    if (action.kind !== 'begin') delete log.pending;
+    log.revision++;
+    return r.fulfill({ json: { log } });
+  });
+  await page.goto(process.env.APP_URL || 'http://localhost:8081');
+  await nav('打印记录').click();
+  await click('获取打印记录');
+  await click('核对测试');
+  await exact('1 · 旧材料').waitFor();
+  await exact('2 · 旧副料').waitFor();
+  assert.equal(await exact('1 · 新材料').count(), 0);
+  await click('撤销扣减');
+  await exact('1 · 旧材料').waitFor({ state: 'hidden' });
+  await click('重置原记录');
+  await exact('1 · 新材料').waitFor();
+  assert.equal(await first.inputValue(), '30');
+  assert.deepEqual(updates, [20]);
+  assert.deepEqual(requests, [
+    [4, oldSignature, 0, 'begin'], [5, oldSignature, 0, 'commit'], [6, oldSignature, 1, 'reset'],
+  ]);
+  await click('返回列表');
+  log.pending = { index: 1, spoolId: 999, before: 40, grams: 10, since: Date.now() - 120000 };
+  await click('重新获取');
+  await click('核对测试');
+  page.removeAllListeners('dialog');
+  page.once('dialog', dialog => dialog.dismiss());
+  await click('刷新余量并核对');
+  await page.getByRole('button', { name: '刷新余量并核对', disabled: false }).waitFor();
+  assert.equal(requests.length, 3);
+  page.once('dialog', dialog => dialog.accept());
+  await click('刷新余量并核对');
+  await exact('1 · 新材料').waitFor();
+  assert.deepEqual(requests.at(-1), [7, oldSignature, 1, 'cancel']);
+  assert.deepEqual(updates, [20]);
+  assert.deepEqual(errors, []);
   console.log('PRINT_DEMO: PASS');
 } finally {
   await browser.close();

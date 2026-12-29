@@ -557,7 +557,7 @@ function AppContent() {
 
   return (
     <View style={styles.appRoot}>
-    <View key={dark ? 'dark' : 'light'} style={styles.app}>
+    <View style={styles.app}>
       <LinearGradient
         colors={[
           dark ? 'rgba(136,201,170,0.09)' : 'rgba(35,107,85,0.11)',

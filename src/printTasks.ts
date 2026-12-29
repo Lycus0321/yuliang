@@ -1,4 +1,4 @@
-import { StockChangedError } from './consumption';
+import { MissingSpoolError, StockChangedError } from './consumption';
 import type { Spool } from './types';
 
 export type PrintMaterial = {
@@ -129,6 +129,27 @@ export function hasMaterialConflict(task: PrintTask, log?: PrintLog) {
   return !!log && (!!log.pending || Object.keys(log.entries).length > 0) && log.signature !== signature(task);
 }
 
+// Never align an old journal with the cloud array by position after a change.
+export function recordedTask(task: PrintTask, log: PrintLog): PrintTask | undefined {
+  try {
+    const rows: unknown = JSON.parse(log.signature);
+    if (!Array.isArray(rows) || !rows.length) return;
+    const materials: PrintMaterial[] = [];
+    for (const row of rows) {
+      if (!Array.isArray(row) || row.length !== 3) return;
+      const [name, color, estimate] = row;
+      if (typeof name !== 'string' ||
+          (color !== null && (typeof color !== 'string' || !/^#[\da-f]{6}$/i.test(color))) ||
+          (estimate !== null && (!Number.isFinite(estimate) || estimate < 0))) return;
+      materials.push({ name, color: color ?? undefined, estimate: estimate ?? undefined });
+    }
+    const original = { ...task, materials };
+    if (signature(original) === log.signature) return original;
+  } catch {
+    // A malformed signature cannot safely identify the original materials.
+  }
+}
+
 export function logLabel(task: PrintTask, log?: PrintLog) {
   if (log?.pending || hasMaterialConflict(task, log)) return '待核对';
   const rows = Object.values(log?.entries ?? {});
@@ -206,6 +227,7 @@ export async function applyPrintWeight(
   save: (spool: Spool, after: number) => Promise<Spool>,
 ) {
   if (!canLog(task) || !task.materials[index]) throw new Error('任务不可记账。');
+  if (hasMaterialConflict(task, log)) throw new Error('材料已变化，请核对原记录。');
   const plan = { spoolId: spool.id, before: spool.netWeight ?? NaN, grams };
   const after = targetWeight(log?.entries[index], plan);
   const change = { id: task.id, revision: log?.revision ?? 0, signature: signature(task), index };
@@ -216,7 +238,7 @@ export async function applyPrintWeight(
   try {
     saved = await save(spool, after);
   } catch (error) {
-    if (error instanceof StockChangedError) {
+    if (error instanceof StockChangedError || error instanceof MissingSpoolError) {
       await persist({ ...finish, action: { kind: 'cancel' } });
     }
     throw error;

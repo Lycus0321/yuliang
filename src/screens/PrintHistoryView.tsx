@@ -9,7 +9,7 @@ import { confirmAction } from '../confirm';
 import { parseGrams } from '../consumption';
 import { readPrintHistory, writePrintLog } from '../printHistory';
 import {
-  applyPrintWeight, canLog, hasMaterialConflict, initialGrams, logLabel, signature, targetWeight,
+  applyPrintWeight, canLog, hasMaterialConflict, initialGrams, logLabel, recordedTask, signature, targetWeight,
   type LogAction, type LogChange, type PrintLog, type PrintLogs, type PrintTask,
 } from '../printTasks';
 import { setAppBusy } from '../pwa';
@@ -89,6 +89,8 @@ export function PrintHistoryView({
   const [error, setError] = useState('');
   const lock = useRef(false);
   const log = selected && logs[selected.id];
+  const conflict = selected && hasMaterialConflict(selected, log);
+  const original = conflict && log ? recordedTask(selected, log) : undefined;
 
   useEffect(() => {
     if (!active) return;
@@ -174,15 +176,20 @@ export function PrintHistoryView({
             {cursor && <Button label="加载更早记录" disabled={busy} onPress={() => fetchPage(cursor)} />}
           </> : <>
             <Summary task={selected} log={log} />
-            {!canLog(selected) || hasMaterialConflict(selected, log) ? <>
+            {!canLog(selected) || conflict ? <>
                 <Text style={s.warn}>{!canLog(selected)
                   ? '任务未结束或状态未知，暂不可记账。'
-                  : '材料明细已变化，已暂停扣减。请核对原记录。'}</Text>
-                {log?.pending ? (
-                  <MaterialRow key={selected.id + ':paused:' + log.pending.index}
+                  : '云端材料已变化。下方为原记录，只能修正或撤销原扣减、重置仅记录或忽略项。清空后才会显示新材料。'}</Text>
+                {original && canLog(selected) ? original.materials.map((_, index) =>
+                  log?.entries[index] || log?.pending?.index === index ? (
+                    <MaterialRow key={'original:' + index} task={original} historical
+                      {...{ index, log, spools, busy, run, persist, onSave, onCheck }} />
+                  ) : null
+                ) : log?.pending ? (
+                  <MaterialRow key={'paused:' + log.pending.index}
                     {...{ index: log.pending.index, task: selected, log, spools, busy, run, persist, onSave, onCheck }}
                     paused />
-                ) : null}
+                ) : conflict && canLog(selected) ? <Text style={s.warn}>无法识别原材料，请勿重复扣减。</Text> : null}
               </>
               : <>
                 <Text style={s.meta}>切片预估不是实测用量。请核对当时的料盘，逐项确认。
@@ -200,12 +207,12 @@ export function PrintHistoryView({
 }
 
 type RowProps = Pick<Props, 'spools' | 'onSave' | 'onCheck'> & {
-  index: number; task: PrintTask; log?: PrintLog; busy: boolean; paused?: boolean;
+  index: number; task: PrintTask; log?: PrintLog; busy: boolean; paused?: boolean; historical?: boolean;
   run: (operation: () => Promise<unknown>) => Promise<void>;
   persist: (change: LogChange) => Promise<PrintLog>;
 };
 
-function MaterialRow({ index, task, log, spools, busy, paused, run, persist, onSave, onCheck }: RowProps) {
+function MaterialRow({ index, task, log, spools, busy, paused, historical, run, persist, onSave, onCheck }: RowProps) {
   const part = task.materials[index];
   const entry = log?.entries[index];
   const pending = log?.pending?.index === index ? log.pending : undefined;
@@ -215,6 +222,7 @@ function MaterialRow({ index, task, log, spools, busy, paused, run, persist, onS
   const [choosing, choose] = useState(false);
   const [editing, edit] = useState(false);
   const spool = spools.find(item => item.id === (pending?.spoolId ?? saved?.spoolId ?? id));
+  const groups = choosing ? printSpoolGroups(spools, task.printer) : [];
   const disabled = busy || !!log?.pending;
   const grams = parseGrams(text);
   const valid = Number.isInteger(grams) && grams >= 0 && grams <= 10000;
@@ -259,7 +267,16 @@ function MaterialRow({ index, task, log, spools, busy, paused, run, persist, onS
       if (Date.now() - pending.since < 60000) throw new Error('上次写入可能还在进行，请在发起写入 1 分钟后核对。');
       const latest = (await onCheck()).find(item => item.id === pending.spoolId);
       const expected = targetWeight(entry, pending);
-      const current = latest?.netWeight;
+      if (!latest) {
+        const title = '确认未写入并解除待核对';
+        const message = '找不到料盘 #' + pending.spoolId + '，无法确认 ' + pending.before + ' g → ' + expected +
+          ' g 是否已写入。\n仅在已人工确认未写入、且没有其他写入进行中时继续。保留原记录，不改库存；不确定请取消。';
+        if (!await confirmAction({ title, message, confirmLabel: '确认未写入' })) return;
+        await record({ kind: 'cancel' });
+        edit(false);
+        return;
+      }
+      const current = latest.netWeight;
       if (current !== expected && current !== pending.before) throw new Error('余量与写入前后均不符，请先核对该料盘。');
       const applied = current === expected;
       const title = applied ? '标记已写入' : '标记未写入';
@@ -308,11 +325,11 @@ function MaterialRow({ index, task, log, spools, busy, paused, run, persist, onS
             <Button label="修正用量" disabled={disabled || !spool} onPress={() => { setText(String(saved.grams)); edit(true); }} />
             <Button label="撤销扣减" disabled={disabled || !spool} onPress={() => write(0)} />
           </View>
-        </> : <Button label="重新处理" disabled={disabled} onPress={() => run(() => record({ kind: 'reset' }))} />}
+        </> : <Button label={historical ? '重置原记录' : '重新处理'} disabled={disabled} onPress={() => run(() => record({ kind: 'reset' }))} />}
       </> : <>
         <Button label={name + (spool ? '　' + (spool.netWeight ?? '—') + ' g' : '')}
           disabled={disabled || !!saved} onPress={() => choose(!choosing)} />
-        {choosing && printSpoolGroups(spools, task.printer).map(([title, items]) => (
+        {groups.map(([title, items]) => (
           <View key={title}>
             <View style={s.groupHeader}>
               <Text style={s.green}>{title}</Text>
@@ -337,7 +354,7 @@ function MaterialRow({ index, task, log, spools, busy, paused, run, persist, onS
             ))}
           </View>
         ))}
-        {choosing && !spools.length && <Text style={s.warn}>暂无可选料盘，请先刷新耗材库。</Text>}
+        {choosing && !groups.length && <Text style={s.warn}>暂无可扣减的料盘，请先称重或刷新耗材库。</Text>}
         <View style={s.row}>
           <Text style={s.meta}>实际用量</Text>
           <TextInput accessibilityLabel={'材料 ' + (index + 1) + ' 实际用量'} editable={!disabled} keyboardType="number-pad"
