@@ -1,4 +1,20 @@
+import { printTasks } from './printTasks';
 import type { Spool } from './types';
+
+export function demoPrintPage() {
+  const start = Date.now() - 3 * 3600000;
+  return printTasks({ hits: [
+    { id: 11, title: '双色桌面收纳盒', deviceName: 'X1 Carbon', status: 2,
+      startTime: start, endTime: start + 6930000, weight: 46.5, amsDetailMapping: [
+        { filamentType: 'PLA Basic', targetColor: '202421FF', weight: 35.7 },
+        { filamentType: 'PLA Matte', targetColor: 'E8A4AEFF', weight: 10.8 },
+      ] },
+    { id: 10, title: '相机支架', deviceName: 'P1S', status: 3, weight: 68.8,
+      startTime: start - 3600000, endTime: start - 2700000 },
+    { id: 9, title: '理线夹', deviceName: 'P1S', status: 2, weight: 9,
+      startTime: start - 7200000, endTime: start - 6000000 },
+  ] });
+}
 
 export const demoSpools: Spool[] = [
   {

@@ -3,10 +3,12 @@
   "name": "yuliang-filament",
   "main": "src/index.ts",
   "compatibility_date": "2026-10-20",
+  "workers_dev": false,
+  "preview_urls": false,
   "routes": [
     {
-      "pattern": "yuliang.lykkk.fun",
-      "custom_domain": true
+      "pattern": "yuliang.lykkk.fun/api/*",
+      "zone_name": "lykkk.fun"
     }
   ],
   "durable_objects": {

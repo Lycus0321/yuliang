@@ -1098,7 +1098,7 @@ const styles = StyleSheet.create({
   notice: {
     alignItems: 'center',
     alignSelf: 'center',
-    backgroundColor: colors.glassStrong,
+    backgroundColor: colors.surfaceElevated,
     borderColor: colors.line,
     borderRadius: 12,
     borderWidth: 1,

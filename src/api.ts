@@ -1,3 +1,4 @@
+import { nextPrintCursor, printTasks, type PrintLog, type PrintLogs, type PrintTask, type LogChange } from './printTasks';
 import { Platform } from 'react-native';
 import type { CatalogEntry, LoginResult, Region, Session, Spool, SpoolUpdate } from './types';
 
@@ -50,14 +51,22 @@ function workerApiBase() {
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function normalizedEmail(value: unknown) {
+  return typeof value === 'string' ? value.trim().toLowerCase() : '';
 }
 
 async function parseJsonResponse(response: Response) {
   const text = await response.text();
   if (!text) return {} as Record<string, unknown>;
   try {
-    return JSON.parse(text) as Record<string, unknown>;
+    const value: unknown = JSON.parse(text);
+    if (!asRecord(value)) throw new Error('invalid response');
+    return value as Record<string, unknown>;
   } catch {
     throw new BambuApiError('服务返回了无法识别的数据。', response.status);
   }
@@ -463,6 +472,36 @@ export async function loginWithTfa(
 
 export async function logout(session: Session) {
   if (!directMode) await workerRequest('/api/auth/logout', { method: 'POST' });
+}
+
+export async function fetchPrintPage(session: Session, after?: string): Promise<{ tasks: PrintTask[]; logs: PrintLogs; next?: string }> {
+  const cursor = after ? '&after=' + encodeURIComponent(after) : '';
+  if (!directMode) {
+    const page = await workerRequest('/api/print-tasks?limit=50' + cursor);
+    const pageEmail = normalizedEmail(page.email);
+    if (!Array.isArray(page.tasks) || !asRecord(page.logs) ||
+        page.region !== session.region || !pageEmail || pageEmail !== normalizedEmail(session.email)) {
+      throw new BambuApiError('无法确认打印记录归属，请重新登录。');
+    }
+    return {
+      tasks: page.tasks as PrintTask[], logs: page.logs as PrintLogs,
+      next: typeof page.next === 'string' ? page.next : undefined,
+    };
+  }
+  const { response, data } = await directRequest(session.region,
+    '/v1/user-service/my/tasks?limit=50' + cursor, {}, requireToken(session));
+  if (!response.ok || !data) throw new BambuApiError('读取打印记录失败（' + response.status + '）。', response.status);
+  return { tasks: printTasks(data), logs: {}, next: nextPrintCursor(data) };
+}
+
+export async function writeWebPrintLog(session: Session, change: LogChange) {
+  if (!session.email?.trim()) throw new BambuApiError('请重新登录以确认打印记录归属。', 401);
+  const data = await workerRequest('/api/print-tasks/log', {
+    method: 'PUT', body: { ...change, email: session.email.trim(), region: session.region },
+  });
+  const log = asRecord(data.log);
+  if (!log || log.revision !== change.revision + 1) throw new Error('记录未确认，请重新获取。');
+  return log as unknown as PrintLog;
 }
 
 export async function getSpools(session: Session): Promise<Spool[]> {

@@ -1557,8 +1557,8 @@ const styles = StyleSheet.create({
   },
   dialog: {
     alignSelf: 'center',
-    backgroundColor: colors.glassStrong,
-    borderColor: colors.glassBorder,
+    backgroundColor: colors.surface,
+    borderColor: colors.line,
     borderRadius: 20,
     borderWidth: 1,
     flexDirection: 'column',

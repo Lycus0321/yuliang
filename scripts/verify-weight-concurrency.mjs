@@ -17,6 +17,7 @@ function load(path, globals = {}) {
 let stock = 800;
 const writes = [];
 const { SpoolWrites } = load('../worker/src/index.ts', {
+  require: () => load('../src/printTasks.ts', { require: () => load('../src/consumption.ts') }),
   fetch: async (_url, { method, body }) => {
     if (!method) return Response.json({ hits: [{ id: 101, netWeight: stock }], total: 1 });
     assert.equal(method, 'PUT');

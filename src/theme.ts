@@ -105,7 +105,9 @@ export const colors = {
 };
 
 export function useIsDarkTheme() {
-  return useColorScheme() === 'dark';
+  const scheme = useColorScheme();
+  // Web uses the light palette in themedColor, regardless of the system preference.
+  return Platform.OS !== 'web' && scheme === 'dark';
 }
 
 export const radii = {

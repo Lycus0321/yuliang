@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
+  History,
   Layers3,
   LayoutGrid,
   List,
@@ -77,6 +78,7 @@ type Props = {
   error: string;
   syncStatus: SyncStatus;
   onRefresh: () => void;
+  onOpenPrintHistory: () => void;
   onOpenSpool: (spool: Spool, tab?: SpoolEditorTab) => void;
   onStateChange: (state: LibraryViewState) => void;
 };
@@ -90,6 +92,7 @@ export function LibraryView({
   syncStatus,
   onRefresh,
   onOpenSpool,
+  onOpenPrintHistory,
   onStateChange,
 }: Props) {
   const { width } = useWindowDimensions();
@@ -250,12 +253,19 @@ export function LibraryView({
           </View>
         </View>
 
-        <Text accessibilityLiveRegion="polite" style={[
-          styles.syncStatus,
-          syncStatus.state === 'error' && styles.syncStatusError,
-        ]}>
-          {syncStatus.label}
-        </Text>
+        <View style={styles.statusRow}>
+          <Text accessibilityLiveRegion="polite" style={[
+            styles.syncStatus,
+            syncStatus.state === 'error' && styles.syncStatusError,
+          ]}>
+            {syncStatus.label}
+          </Text>
+          <Pressable accessibilityRole="button" onPress={onOpenPrintHistory}
+            style={({ pressed }) => [styles.history, pressed && styles.pressed]}>
+            <History color={colors.primary} size={16} />
+            <Text style={styles.historyText}>打印记录</Text>
+          </Pressable>
+        </View>
 
         {compact ? (
           <View style={[styles.search, styles.searchMobile]}>
@@ -595,7 +605,11 @@ function FilterChip({
 }
 
 const styles = StyleSheet.create({
+  statusRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  history: { flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 40 },
+  historyText: { ...type.label, color: colors.primary },
   syncStatus: {
+    flexShrink: 1,
     color: colors.muted,
     fontFamily: 'Inter_400Regular',
     fontSize: 12,

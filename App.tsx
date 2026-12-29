@@ -27,6 +27,7 @@ import {
   updateSpool,
 } from './src/api';
 import { AppNav, type AppView } from './src/components/AppNav';
+import { PrintHistoryModal } from './src/components/PrintHistoryModal';
 import { SpoolEditorModal } from './src/components/SpoolEditorModal';
 import { APP_DESKTOP_BREAKPOINT } from './src/layout';
 import { StockChangedError, type ConsumptionResult } from './src/consumption';
@@ -104,6 +105,7 @@ function AppContent() {
   const [libraryState, setLibraryState] = useState<LibraryViewState>(
     defaultLibraryViewState,
   );
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [selectedSpool, setSelectedSpool] = useState<Spool | null>(null);
   const [editorTab, setEditorTab] = useState<SpoolEditorTab>('basic');
   const [forceRfidEdit, setForceRfidEdit] = useState(false);
@@ -166,6 +168,7 @@ function AppContent() {
   const expireSession = useCallback(async () => {
     invalidateSpoolRequests();
     await clearSession();
+    setHistoryOpen(false);
     setSession(null);
     setSpools([]);
     setCatalog([]);
@@ -222,6 +225,11 @@ function AppContent() {
         const latest = Platform.OS === 'android' ? await readWidgetSnapshot(activeSession) : null;
         if (!isCurrent()) return;
         if (latest && (latest.updatedAt || 0) > startedAt) next = latest.spools;
+        if (refresh && activeSession.demo && !cached) {
+          // Keep the simulated inventory consistent with this session's print log.
+          setLastSyncedAt(Date.now());
+          return;
+        }
         setSpools(next);
         setLastSyncedAt(Date.now());
         if (!activeSession.demo) {
@@ -572,6 +580,7 @@ function AppContent() {
             error={error}
             loading={loading}
             onOpenSpool={handleOpenSpool}
+            onOpenPrintHistory={() => setHistoryOpen(true)}
             onRefresh={handleRefresh}
             onStateChange={setLibraryState}
             refreshing={refreshing}
@@ -622,6 +631,21 @@ function AppContent() {
       ) : null}
 
     </View>
+      {historyOpen && <PrintHistoryModal
+        session={session}
+        spools={spools}
+        onSave={saveWeightDraft}
+        onError={recoverIfUnauthorized}
+        onCheck={async () => {
+          if (session.demo) return spools;
+          invalidateSpoolRequests();
+          const fresh = await getSpools(session);
+          setSpools(fresh);
+          setLastSyncedAt(Date.now());
+          return fresh;
+        }}
+        onClose={() => setHistoryOpen(false)}
+      />}
       <SpoolEditorModal
         catalog={catalog}
         forceRfidEdit={forceRfidEdit}

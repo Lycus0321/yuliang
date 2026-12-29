@@ -1,3 +1,5 @@
+import { changeLog, nextPrintCursor, printTasks, type LogChange, type PrintLog } from "../../src/printTasks";
+
 type Region = "china" | "global";
 
 type SessionData = {
@@ -58,6 +60,7 @@ function json(
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
       ...corsHeaders(request),
       ...extraHeaders,
     },
@@ -150,9 +153,16 @@ function clearSessionCookie(request: Request) {
   return `${COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${secure}`;
 }
 
-async function readJson(request: Request) {
+function normalizedEmail(value: unknown) {
+  return typeof value === "string" ? value.trim().toLowerCase() : "";
+}
+
+async function readJson(request: Request): Promise<Record<string, unknown> | null> {
   try {
-    return (await request.json()) as Record<string, unknown>;
+    const value: unknown = await request.json();
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? value as Record<string, unknown>
+      : null;
   } catch {
     return null;
   }
@@ -365,10 +375,42 @@ function toOptionalNumber(value: unknown) {
 
 // A single queue per regional spool ID across Worker instances. No inventory is persisted.
 export class SpoolWrites {
+  constructor(private state: DurableObjectState) {}
+
+  // An account journal uses an independent object name, never the spool writer's queue.
+  private async journal(request: Request) {
+    const input = await readJson(request);
+    if (!input) return json(request, { error: "打印记录参数无效。" }, 400);
+    const storage = this.state.storage;
+    if ("ids" in input) {
+      const ids = input.ids;
+      if (!Array.isArray(ids) || ids.length > 128 ||
+          !ids.every((id) => typeof id === "string" && /^[1-9]\d{0,29}$/.test(id))) {
+        return json(request, { error: "打印任务编号无效。" }, 400);
+      }
+      const logs = ids.length ? await storage.get<PrintLog>(ids) : new Map();
+      return json(request, { logs: Object.fromEntries(logs) });
+    }
+    const body = input as unknown as LogChange;
+    if (typeof body.id !== "string" || !/^[1-9]\d{0,29}$/.test(body.id)) {
+      return json(request, { error: "打印任务编号无效。" }, 400);
+    }
+    const current = await storage.get<PrintLog>(body.id);
+    let log: PrintLog;
+    try {
+      log = changeLog(current, body);
+    } catch (error) {
+      return json(request, { error: error instanceof Error ? error.message : "记录已变化，请重新获取。" }, 409);
+    }
+    await storage.put(body.id, log);
+    return json(request, { log });
+  }
+
   private tail: Promise<void> = Promise.resolve();
 
   fetch(request: Request): Promise<Response> {
     const operation = this.tail.then(async () => {
+      if (request.url === "https://spool.internal/prints") return this.journal(request);
       const { session, body } = await request.json<{ session: SessionData; body: Record<string, unknown> }>();
       const expected = request.headers.get("X-Yuliang-Weight");
       if (expected === null) return json(request, { error: "请更新页面后再保存重量。" }, 428);
@@ -616,6 +658,42 @@ async function handleApi(request: Request, env: Env) {
   }
 
   if (!session) return json(request, { error: "登录已过期，请重新登录。" }, 401);
+  if (path === "/api/print-tasks" || path === "/api/print-tasks/log") {
+    if (!session.email?.trim()) return json(request, { error: "请重新登录。" }, 401);
+    const journal = env.SPOOL_WRITES.getByName("prints:" + session.region + ":" + session.email.trim().toLowerCase());
+    const send = (body: unknown) => journal.fetch("https://spool.internal/prints", {
+      method: "POST", headers: { Origin: request.headers.get("Origin") ?? "" }, body: JSON.stringify(body),
+    });
+    if (path === "/api/print-tasks/log" && request.method === "PUT") {
+      const body = await readJson(request);
+      if (!body || "ids" in body ||
+          normalizedEmail(body.email) !== normalizedEmail(session.email) ||
+          body.region !== session.region) {
+        return json(request, { error: "请重新登录并核对账号。" }, 409);
+      }
+      return send(body);
+    }
+    if (path === "/api/print-tasks" && request.method === "GET") {
+      const after = url.searchParams.get("after");
+      if (after !== null && !/^[1-9]\d{0,29}$/.test(after)) return json(request, { error: "分页参数无效。" }, 400);
+      const { response, data } = await bambuRequest(session.region,
+        "/v1/user-service/my/tasks?limit=50" + (after ? "&after=" + after : ""), {}, session.token);
+      if (!response.ok || !data || !Array.isArray(data.hits)) {
+        return json(request, { error: "读取打印记录失败，请稍后重试。" }, response.status === 401 ? 401 : 502);
+      }
+      let tasks: ReturnType<typeof printTasks>;
+      try {
+        tasks = printTasks(data);
+      } catch {
+        return json(request, { error: "无法识别打印任务，请核对云端记录。" }, 502);
+      }
+      const records = await send({ ids: tasks.map(task => task.id) });
+      if (!records.ok) return records;
+      const { logs } = await records.json<{ logs: Record<string, PrintLog> }>();
+      return json(request, { tasks, logs, next: nextPrintCursor(data), email: session.email, region: session.region });
+    }
+    return json(request, { error: "请求方式无效。" }, 405);
+  }
   if (path === "/api/spools" && request.method === "GET") {
     return getSpools(request, session);
   }

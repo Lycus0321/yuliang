@@ -50,6 +50,9 @@
 - 支持空盘皮重和其他重量，例如配重环、转接件。
 - 总重、皮重和附加重量仅接受整数克重。
 - 实时校验空值、负数、超重和总重小于皮重的情况。
+- 「耗材库 → 打印记录 → 获取打印记录」手动读取拓竹云端任务。成功任务按材料预填切片预估克数；失败或取消的任务须手填实际用量，0 g 选「仅记录」。不自动获取、匹配料盘或扣库存。
+- 逐项选择料盘、核对剩余克数并确认后才改库存。修正只处理差额，撤销返还已扣重量。写入中断后先刷新余量核对，不会自动重试。已经重新称重或在其他端处理过的任务，请选「仅记录」或「忽略」。
+- Web 记账状态按地区、登录账号和任务编号保存在 Worker 的 Durable Object 中（材料明细标识、料盘编号、克数和处理状态）；原生端只保存在本机，清除应用数据会丢失。**Web 与 App 以及不同原生设备之间不共享防重复记录。**
 - 每个料盘按账号记住皮重、其他重量和打印预留。无法确定所属账号的旧版料盘配置保留在导出数据中，需在当前账号下重新选择一次。
 - 记消耗按「当前余量 − 打印消耗 − 本盘预留」计算。保存前重新读取库存，发现余量变化时保留输入并暂停写入，核对后可再保存。
 - 支持标记耗材已用尽或从拓竹云端删除。
@@ -230,6 +233,14 @@ Expo Web 在 `8081` 端口运行时会自动把 `/api/*` 请求转发到本地 W
 
 PWA 的登录、会话和拓竹 API 代理依赖 Cloudflare Workers。Android/iOS 原生端直接连接拓竹 API，不依赖 Worker。
 
+### 当前站点的部署方式
+
+`yuliang.lykkk.fun` 的网页由自建服务器提供，DNS 记录需开启 Cloudflare 代理。`worker/wrangler.jsonc` 只将 `yuliang.lykkk.fun/api/*` 路由到 `yuliang-filament`。保留现有 DNS 记录和 `SESSION_SECRET`，不要把整个域名绑定为 Worker 自定义域名。
+
+运行 `npm run build:web` 和 `npm run worker:deploy` 更新 Worker。首页仍由服务器提供，前端改动需要单独更新服务器上的静态文件。部署后检查 `/api/health` 是否返回 `{"ok":true}`，仅检查首页无法判断登录接口是否正常。
+
+以下步骤演示由 Cloudflare 同时托管网页和 API 的独立部署方式。
+
 ### 1. 创建所需资源
 
 | 资源 | 是否必需 | 说明 |
@@ -291,7 +302,7 @@ npx wrangler login
 - `name`：Worker 名称，可按需修改。
 - `routes.pattern`：替换为自己的域名。
 - `custom_domain`：域名必须已托管在当前 Cloudflare 账号中，Wrangler 会自动创建对应 DNS 记录。
-- 如果暂时不使用自定义域名，删除整个 `routes` 配置，直接使用 `*.workers.dev` 地址。
+- 如果使用 `*.workers.dev` 地址，删除整个 `routes` 配置并设置 `"workers_dev": true`。
 - `SPOOL_WRITES` 用 Durable Object 串行处理同一料盘的 Web 重量写入。部署时保留绑定和迁移配置，同时更新前端和 Worker。原生端仍直连拓竹，跨设备直连或其他客户端写入无法保证原子性。
 - `ASSETS` 由静态资源绑定自动创建，不需要手动创建 KV。
 - `LOGIN_RATE_LIMITER` 对应 Worker 中的限流 binding。如果当前账号或套餐不支持 Rate Limiting binding，可删除整个 `ratelimits` 配置；Worker 会在 binding 不存在时跳过限流，但安全性会下降。
