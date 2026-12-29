@@ -2,7 +2,6 @@ import {
   AlertTriangle,
   Check,
   ChevronDown,
-  History,
   Layers3,
   LayoutGrid,
   List,
@@ -23,6 +22,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { groupByMaterial, materialGroup, materialOrder } from '../spoolGroups';
 import { SpoolCard } from '../components/SpoolCard';
 import { colors, radii, type } from '../theme';
 import type { Spool, SpoolEditorTab, SyncStatus } from '../types';
@@ -56,20 +56,6 @@ const sortOptions: { id: SortMode; label: string }[] = [
   { id: 'name', label: '名称排序' },
 ];
 
-const materialOrder = ['PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'PC', 'PA', '其他'];
-
-function materialGroup(spool: Spool) {
-  const value = `${spool.filamentType || ''} ${spool.filamentName || ''}`.toUpperCase();
-  if (value.includes('PLA')) return 'PLA';
-  if (value.includes('PETG')) return 'PETG';
-  if (value.includes('ABS')) return 'ABS';
-  if (value.includes('ASA')) return 'ASA';
-  if (value.includes('TPU')) return 'TPU';
-  if (value.includes('PC')) return 'PC';
-  if (value.includes('PA')) return 'PA';
-  return '其他';
-}
-
 type Props = {
   state: LibraryViewState;
   spools: Spool[];
@@ -78,7 +64,6 @@ type Props = {
   error: string;
   syncStatus: SyncStatus;
   onRefresh: () => void;
-  onOpenPrintHistory: () => void;
   onOpenSpool: (spool: Spool, tab?: SpoolEditorTab) => void;
   onStateChange: (state: LibraryViewState) => void;
 };
@@ -92,7 +77,6 @@ export function LibraryView({
   syncStatus,
   onRefresh,
   onOpenSpool,
-  onOpenPrintHistory,
   onStateChange,
 }: Props) {
   const { width } = useWindowDimensions();
@@ -150,7 +134,6 @@ export function LibraryView({
   }, [filter, material, query, spools]);
 
   const grouped = useMemo(() => {
-    const map = new Map<string, Spool[]>();
     const sorted = [...filtered].sort((left, right) => {
       if (sort === 'weightAsc') return (left.netWeight || 0) - (right.netWeight || 0);
       if (sort === 'weightDesc') return (right.netWeight || 0) - (left.netWeight || 0);
@@ -162,18 +145,7 @@ export function LibraryView({
       }
       return 0;
     });
-    for (const spool of sorted) {
-      const group = materialGroup(spool);
-      map.set(group, [...(map.get(group) || []), spool]);
-    }
-    return [...map.entries()].sort(([left], [right]) => {
-      const leftIndex = materialOrder.indexOf(left);
-      const rightIndex = materialOrder.indexOf(right);
-      if (leftIndex >= 0 || rightIndex >= 0) {
-        return (leftIndex < 0 ? 999 : leftIndex) - (rightIndex < 0 ? 999 : rightIndex);
-      }
-      return left.localeCompare(right);
-    });
+    return groupByMaterial(sorted);
   }, [filtered, sort]);
 
   const activeSpools = spools.filter((spool) => (spool.netWeight || 0) > 0);
@@ -253,19 +225,12 @@ export function LibraryView({
           </View>
         </View>
 
-        <View style={styles.statusRow}>
-          <Text accessibilityLiveRegion="polite" style={[
-            styles.syncStatus,
-            syncStatus.state === 'error' && styles.syncStatusError,
-          ]}>
-            {syncStatus.label}
-          </Text>
-          <Pressable accessibilityRole="button" onPress={onOpenPrintHistory}
-            style={({ pressed }) => [styles.history, pressed && styles.pressed]}>
-            <History color={colors.primary} size={16} />
-            <Text style={styles.historyText}>打印记录</Text>
-          </Pressable>
-        </View>
+        <Text accessibilityLiveRegion="polite" style={[
+          styles.syncStatus,
+          syncStatus.state === 'error' && styles.syncStatusError,
+        ]}>
+          {syncStatus.label}
+        </Text>
 
         {compact ? (
           <View style={[styles.search, styles.searchMobile]}>
@@ -605,11 +570,7 @@ function FilterChip({
 }
 
 const styles = StyleSheet.create({
-  statusRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  history: { flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 40 },
-  historyText: { ...type.label, color: colors.primary },
   syncStatus: {
-    flexShrink: 1,
     color: colors.muted,
     fontFamily: 'Inter_400Regular',
     fontSize: 12,

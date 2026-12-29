@@ -14,6 +14,25 @@ function load(file, modules = {}) {
 }
 
 const consumption = load('src/consumption.ts');
+const widgetModel = load('src/widgets/model.ts', { '../consumption': consumption });
+const { printSpoolGroups } = load('src/spoolGroups.ts', { './widgets/model': widgetModel });
+const loaded = { inPrinter: true, deviceName: 'X1', amsId: 0, slotId: 1, filamentType: 'PLA+' };
+const choices = [
+  { ...loaded, id: 1, amsType: 0 },
+  { ...loaded, id: 2, slotId: 255, filamentType: 'PETG-CF' },
+  { ...loaded, id: 3, deviceName: 'A1' },
+  { ...loaded, id: 4 },
+  { ...loaded, id: 5, slotId: 0 },
+  { ...loaded, id: 6, inPrinter: false },
+  { id: 7 },
+  { ...loaded, id: 8, amsId: 128, slotId: 0 },
+];
+const sections = printSpoolGroups(choices, 'X1');
+assert.deepEqual(JSON.parse(JSON.stringify(sections.map(([title, items]) => [title, items.map(s => s.id)]))), [
+  ['已装入 AMS', [5, 4, 8, 3]], ['PLA', [1, 6]], ['PETG', [2]], ['其他', [7]],
+]);
+assert.equal(printSpoolGroups([], 'X1').length, 0);
+assert.equal(printSpoolGroups(choices.slice(0, 2), 'X1')[0][0], 'PLA');
 const domain = load('src/printTasks.ts', { './consumption': consumption });
 const { printTasks, initialGrams, applyPrintWeight, changeLog, signature, logLabel } = domain;
 const { SpoolWrites } = load('worker/src/index.ts', { '../../src/printTasks': domain });
@@ -139,7 +158,7 @@ function native() {
     } },
     'react-native': { Platform: { OS: 'android' } },
     './printTasks': domain,
-    './widgets/model': load('src/widgets/model.ts', { '../consumption': consumption }),
+    './widgets/model': widgetModel,
     './api': { fetchPrintPage: async () => ({ tasks: [failure] }) },
   });
 }

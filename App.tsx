@@ -5,7 +5,7 @@ import { Inter_700Bold } from '@expo-google-fonts/inter/700Bold';
 import { useFonts } from 'expo-font';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Cloud } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -27,7 +27,8 @@ import {
   updateSpool,
 } from './src/api';
 import { AppNav, type AppView } from './src/components/AppNav';
-import { PrintHistoryModal } from './src/components/PrintHistoryModal';
+import { PrintHistoryView } from './src/screens/PrintHistoryView';
+import type { PrintTask } from './src/printTasks';
 import { SpoolEditorModal } from './src/components/SpoolEditorModal';
 import { APP_DESKTOP_BREAKPOINT } from './src/layout';
 import { StockChangedError, type ConsumptionResult } from './src/consumption';
@@ -89,6 +90,10 @@ export default function App() {
   );
 }
 
+function setView(view: AppView) {
+  router.setParams({ view });
+}
+
 function AppContent() {
   const { width } = useWindowDimensions();
   const dark = useIsDarkTheme();
@@ -101,11 +106,14 @@ function AppContent() {
   const [refreshing, setRefreshing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [error, setError] = useState('');
-  const [view, setView] = useState<AppView>('library');
+  const params = useLocalSearchParams<{ view?: string }>();
+  const view: AppView = params.view === 'prints' || params.view === 'catalog' || params.view === 'settings'
+    ? params.view : 'library';
   const [libraryState, setLibraryState] = useState<LibraryViewState>(
     defaultLibraryViewState,
   );
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [printBusy, setPrintBusy] = useState(false);
+  const [selectedPrint, selectPrint] = useState<PrintTask>();
   const [selectedSpool, setSelectedSpool] = useState<Spool | null>(null);
   const [editorTab, setEditorTab] = useState<SpoolEditorTab>('basic');
   const [forceRfidEdit, setForceRfidEdit] = useState(false);
@@ -135,11 +143,16 @@ function AppContent() {
     if (Platform.OS !== 'android' || !session) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (selectedSpool || view === 'library') return false;
+      if (printBusy) return true;
+      if (view === 'prints' && selectedPrint) {
+        selectPrint(undefined);
+        return true;
+      }
       setView('library');
       return true;
     });
     return () => subscription.remove();
-  }, [selectedSpool, session, view]);
+  }, [printBusy, selectedPrint, selectedSpool, session, view]);
 
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
@@ -168,7 +181,8 @@ function AppContent() {
   const expireSession = useCallback(async () => {
     invalidateSpoolRequests();
     await clearSession();
-    setHistoryOpen(false);
+    selectPrint(undefined);
+    setPrintBusy(false);
     setSession(null);
     setSpools([]);
     setCatalog([]);
@@ -302,7 +316,6 @@ function AppContent() {
       );
     }
     setSession(nextSession);
-    setView('library');
     setLibraryState(defaultLibraryViewState);
     setSpools([]);
     setLastSyncedAt(null);
@@ -562,6 +575,7 @@ function AppContent() {
         <View style={[styles.navArea, { paddingTop: Math.max(16, insets.top) }]}>
           <AppNav
             desktop
+            disabled={printBusy}
             onChangeView={setView}
             onLogout={handleLogout}
             session={session}
@@ -580,7 +594,6 @@ function AppContent() {
             error={error}
             loading={loading}
             onOpenSpool={handleOpenSpool}
-            onOpenPrintHistory={() => setHistoryOpen(true)}
             onRefresh={handleRefresh}
             onStateChange={setLibraryState}
             refreshing={refreshing}
@@ -595,7 +608,7 @@ function AppContent() {
             preferences={preferences}
             presets={presets}
           />
-        ) : (
+        ) : view === 'settings' ? (
           <SettingsView
             spoolIds={spools.map((item) => item.id)}
             catalog={catalog}
@@ -609,7 +622,26 @@ function AppContent() {
             preferences={preferences}
             presets={presets}
           />
-        )}
+        ) : null}
+        <PrintHistoryView
+          active={view === 'prints'}
+          session={session}
+          spools={spools}
+          selected={selectedPrint}
+          select={selectPrint}
+          busy={printBusy}
+          setBusy={setPrintBusy}
+          onSave={saveWeightDraft}
+          onError={recoverIfUnauthorized}
+          onCheck={async () => {
+            if (session.demo) return spools;
+            invalidateSpoolRequests();
+            const fresh = await getSpools(session);
+            setSpools(fresh);
+            setLastSyncedAt(Date.now());
+            return fresh;
+          }}
+        />
       </View>
 
       {!desktop ? (
@@ -621,6 +653,7 @@ function AppContent() {
         >
           <AppNav
             desktop={false}
+            disabled={printBusy}
             onChangeView={setView}
             onLogout={handleLogout}
             session={session}
@@ -631,21 +664,6 @@ function AppContent() {
       ) : null}
 
     </View>
-      {historyOpen && <PrintHistoryModal
-        session={session}
-        spools={spools}
-        onSave={saveWeightDraft}
-        onError={recoverIfUnauthorized}
-        onCheck={async () => {
-          if (session.demo) return spools;
-          invalidateSpoolRequests();
-          const fresh = await getSpools(session);
-          setSpools(fresh);
-          setLastSyncedAt(Date.now());
-          return fresh;
-        }}
-        onClose={() => setHistoryOpen(false)}
-      />}
       <SpoolEditorModal
         catalog={catalog}
         forceRfidEdit={forceRfidEdit}

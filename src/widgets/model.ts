@@ -39,12 +39,17 @@ export function spoolLocation(spool: Spool) {
   return [spool.deviceName || '打印机', amsLabel(spool), `${(spool.slotId ?? 0) + 1} 号位`].join(' · ');
 }
 
+export function isAmsSpool(spool: Spool) {
+  const slot = spool.slotId;
+  return !!spool.inPrinter && spool.amsType !== 0 && typeof slot === 'number' &&
+    Number.isInteger(slot) && slot >= 0 && slot < 4;
+}
+
 // Keep physical slot numbers: filtering loaded spools must never shift empty bays.
 export function groupAmsSpools(spools: Spool[]): AmsGroup[] {
   const groups = new Map<string, AmsGroup>();
   for (const spool of spools) {
-    if (!spool.inPrinter || spool.amsType === 0 ||
-        !Number.isInteger(spool.slotId) || spool.slotId! < 0 || spool.slotId! > 3) continue;
+    if (!isAmsSpool(spool)) continue;
     const key = JSON.stringify([spool.devId || spool.deviceName || '', spool.amsSn || spool.amsId || 0]);
     let group = groups.get(key);
     if (!group) {

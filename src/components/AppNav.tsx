@@ -2,6 +2,7 @@ import {
   Box,
   CloudCheck,
   CloudOff,
+  History,
   Layers3,
   LayoutGrid,
   LogOut,
@@ -13,11 +14,12 @@ import type { Session, SyncStatus } from '../types';
 import { colors, radii } from '../theme';
 import { GlassPanel } from './GlassPanel';
 
-export type AppView = 'library' | 'catalog' | 'settings';
+export type AppView = 'library' | 'prints' | 'catalog' | 'settings';
 
 type Props = {
   view: AppView;
   desktop: boolean;
+  disabled?: boolean;
   session: Session;
   syncStatus: SyncStatus;
   onChangeView: (view: AppView) => void;
@@ -26,11 +28,12 @@ type Props = {
 
 const items = [
   { id: 'library' as const, label: '耗材库', icon: LayoutGrid },
+  { id: 'prints' as const, label: '打印记录', icon: History },
   { id: 'catalog' as const, label: '耗材目录', icon: Layers3 },
   { id: 'settings' as const, label: '偏好设置', icon: SlidersHorizontal },
 ];
 
-export function AppNav({ view, desktop, session, syncStatus, onChangeView, onLogout }: Props) {
+export function AppNav({ view, desktop, disabled, session, syncStatus, onChangeView, onLogout }: Props) {
   return (
     <GlassPanel style={desktop ? styles.desktopShell : styles.mobileShell}>
       <View style={[styles.inner, desktop ? styles.desktopInner : styles.mobileInner]}>
@@ -52,6 +55,7 @@ export function AppNav({ view, desktop, session, syncStatus, onChangeView, onLog
                 accessibilityLabel={item.label}
                 accessibilityRole="button"
                 aria-selected={active}
+                disabled={disabled}
                 key={item.id}
                 onPress={() => onChangeView(item.id)}
                 style={({ pressed }) => [
@@ -101,6 +105,7 @@ export function AppNav({ view, desktop, session, syncStatus, onChangeView, onLog
             <Pressable
               accessibilityLabel="退出账号"
               hitSlop={5}
+              disabled={disabled}
               onPress={onLogout}
               style={({ pressed }) => [styles.logout, pressed && styles.pressed]}
             >

@@ -1,10 +1,10 @@
-import { ChevronRight, History, X } from 'lucide-react-native';
+import { ChevronRight, History } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView,
+  ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView,
   StyleSheet, Text, TextInput, View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { printSpoolGroups } from '../spoolGroups';
 import { confirmAction } from '../confirm';
 import { parseGrams } from '../consumption';
 import { readPrintHistory, writePrintLog } from '../printHistory';
@@ -15,12 +15,16 @@ import {
 import { setAppBusy } from '../pwa';
 import { colors, radii, type } from '../theme';
 import type { Session, Spool } from '../types';
-import { spoolColor, spoolName } from '../widgets/model';
+import { isAmsSpool, spoolColor, spoolLocation, spoolName } from '../widgets/model';
 
 type Props = {
   session: Session;
   spools: Spool[];
-  onClose: () => void;
+  active: boolean;
+  selected?: PrintTask;
+  select: (task?: PrintTask) => void;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
   onSave: (spool: Spool, weight: number) => Promise<Spool>;
   onCheck: () => Promise<Spool[]>;
   onError: (error: unknown) => Promise<boolean>;
@@ -55,6 +59,9 @@ function Button({ label, onPress, disabled, primary }: {
 }
 
 function Summary({ task, log }: { task: PrintTask; log?: PrintLog }) {
+  const start = date(task.start);
+  const end = date(task.end);
+  const sameDay = task.start && task.end && start.slice(0, 10) === end.slice(0, 10);
   return (
     <View style={s.stack}>
       <View style={s.row}>
@@ -65,26 +72,29 @@ function Summary({ task, log }: { task: PrintTask; log?: PrintLog }) {
         <Text style={task.status === '已完成' ? s.green : s.warn}>{task.status}</Text>
         {'  ·  ' + task.printer + '  ·  ' + estimate(task.estimate)}
       </Text>
-      <Text style={s.meta}>{date(task.start)} → {date(task.end)}　耗时 {duration(task.seconds)}</Text>
+      <View style={s.wrap}>
+        <Text style={s.meta}>{start} → {sameDay ? end.slice(11) : end}</Text>
+        <Text style={s.meta}>耗时 {duration(task.seconds)}</Text>
+      </View>
     </View>
   );
 }
 
-export function PrintHistoryModal({ session, spools, onClose, onSave, onCheck, onError }: Props) {
-  const insets = useSafeAreaInsets();
+export function PrintHistoryView({
+  session, spools, active, selected, select, busy, setBusy, onSave, onCheck, onError,
+}: Props) {
   const [tasks, setTasks] = useState<PrintTask[]>();
   const [logs, setLogs] = useState<PrintLogs>({});
-  const [selected, select] = useState<PrintTask>();
   const [cursor, setCursor] = useState<string>();
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const lock = useRef(false);
   const log = selected && logs[selected.id];
 
   useEffect(() => {
+    if (!active) return;
     setAppBusy('print-history', true);
     return () => setAppBusy('print-history', false);
-  }, []);
+  }, [active]);
 
   async function run(operation: () => Promise<unknown>) {
     if (lock.current) return;
@@ -104,8 +114,7 @@ export function PrintHistoryModal({ session, spools, onClose, onSave, onCheck, o
   function back() {
     if (lock.current) return;
     setError('');
-    if (selected) select(undefined);
-    else onClose();
+    select(undefined);
   }
 
   function fetchPage(after?: string) {
@@ -126,65 +135,67 @@ export function PrintHistoryModal({ session, spools, onClose, onSave, onCheck, o
     return next;
   }
 
+  // Keep the draft mounted when the user switches to the library to check stock.
+  if (!active && !selected) return null;
   return (
-    <Modal animationType="fade" transparent visible onRequestClose={back}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={[s.overlay, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 }]}>
-        <View style={s.panel}>
-          <View style={s.header}>
-            <History color={colors.primary} size={21} />
-            <Text style={[s.title, s.grow]}>{selected ? '核对耗材' : '打印记录'}</Text>
-            {busy && <ActivityIndicator color={colors.primary} />}
-            {selected ? <Button label="返回列表" disabled={busy} onPress={back} /> : (
-              <Pressable accessibilityRole="button" accessibilityLabel="关闭打印记录" disabled={busy} onPress={back} style={s.button}>
-                <X color={colors.ink} size={18} />
-              </Pressable>
-            )}
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={[s.grow, !active && s.hidden]}>
+      <View style={s.page}>
+        <View style={s.header}>
+          <View style={s.grow}>
+            <Text style={s.meta}>{selected ? '打印记录' : '耗材管理'}</Text>
+            <Text style={s.title}>{selected ? '核对耗材' : '打印记录'}</Text>
           </View>
-          {error ? <Text accessibilityLiveRegion="polite" style={s.error}>{error}</Text> : null}
-          <ScrollView key={selected?.id ?? 'list'} keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
-            {!selected ? <>
-              <Text style={s.meta}>手动获取拓竹云端任务。查看记录不会扣减库存。</Text>
-              {!session.demo && <Text style={s.warn}>
-                {Platform.OS === 'web' ? '网页端共享记账记录，App 单独保存。' : '记账记录仅保存在本机。'}
-                请勿在不同端重复扣减。
-              </Text>}
-              <Button label={tasks ? '重新获取' : '获取打印记录'} primary disabled={busy} onPress={() => fetchPage()} />
-              {tasks?.length === 0 && <Text style={s.meta}>暂无打印记录。</Text>}
-              {tasks?.map(task => (
-                <Pressable key={task.id} accessibilityRole="button" disabled={busy}
-                  onPress={() => { setError(''); select(task); }}
-                  style={({ pressed }) => [s.card, s.row, pressed && s.dim]}>
-                  <Summary task={task} log={logs[task.id]} />
-                  <ChevronRight color={colors.muted} size={18} />
-                </Pressable>
-              ))}
-              {cursor && <Button label="加载更早记录" disabled={busy} onPress={() => fetchPage(cursor)} />}
-            </> : <>
-              <Summary task={selected} log={log} />
-              {!canLog(selected) || hasMaterialConflict(selected, log) ? <>
-                  <Text style={s.warn}>{!canLog(selected)
-                    ? '任务未结束或状态未知，暂不可记账。'
-                    : '材料明细已变化，已暂停扣减。请核对原记录。'}</Text>
-                  {log?.pending ? (
-                    <MaterialRow key={selected.id + ':paused:' + log.pending.index}
-                      {...{ index: log.pending.index, task: selected, log, spools, busy, run, persist, onSave, onCheck }}
-                      paused />
-                  ) : null}
-                </>
-                : <>
-                  <Text style={s.meta}>切片预估不是实测用量。请核对当时的料盘，逐项确认。
-                    {selected.status === '失败或取消' ? '本次打印中断，请填写实际用量，未用料填 0。' : '预填值按整克取整，可修改。'}
-                  </Text>
-                  {selected.materials.map((part, index) => (
-                    <MaterialRow key={selected.id + ':' + index} {...{ index, task: selected, log, spools, busy, run, persist, onSave, onCheck }} />
-                  ))}
-                </>}
-            </>}
-          </ScrollView>
+          {busy && <ActivityIndicator color={colors.primary} />}
+          {selected ? <Button label="返回列表" disabled={busy} onPress={back} /> :
+            <Button label={tasks ? '重新获取' : '获取打印记录'} primary disabled={busy} onPress={() => fetchPage()} />}
         </View>
-      </KeyboardAvoidingView>
-    </Modal>
+        {error ? <Text accessibilityLiveRegion="polite" style={s.error}>{error}</Text> : null}
+        <ScrollView key={selected?.id ?? 'list'} keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
+          {!selected ? <>
+            {!tasks && <View style={s.empty}>
+              <History color={colors.primary} size={36} strokeWidth={1.6} />
+              <Text style={s.heading}>{session.demo ? '查看演示任务' : '查看拓竹云端任务'}</Text>
+              <Text style={s.meta}>点击「获取打印记录」加载任务，查看不会扣减库存。</Text>
+            </View>}
+            {!session.demo && <Text style={s.warn}>
+              {Platform.OS === 'web' ? '网页端共享记账记录，App 单独保存。' : '记账记录仅保存在本机。'}
+              请勿在不同端重复扣减。
+            </Text>}
+            {tasks?.length === 0 && <Text style={s.meta}>暂无打印记录。</Text>}
+            {tasks?.map(task => (
+              <Pressable key={task.id} accessibilityRole="button" disabled={busy}
+                onPress={() => { setError(''); select(task); }}
+                style={({ pressed }) => [s.card, s.row, pressed && s.dim]}>
+                <Summary task={task} log={logs[task.id]} />
+                <ChevronRight color={colors.muted} size={18} />
+              </Pressable>
+            ))}
+            {cursor && <Button label="加载更早记录" disabled={busy} onPress={() => fetchPage(cursor)} />}
+          </> : <>
+            <Summary task={selected} log={log} />
+            {!canLog(selected) || hasMaterialConflict(selected, log) ? <>
+                <Text style={s.warn}>{!canLog(selected)
+                  ? '任务未结束或状态未知，暂不可记账。'
+                  : '材料明细已变化，已暂停扣减。请核对原记录。'}</Text>
+                {log?.pending ? (
+                  <MaterialRow key={selected.id + ':paused:' + log.pending.index}
+                    {...{ index: log.pending.index, task: selected, log, spools, busy, run, persist, onSave, onCheck }}
+                    paused />
+                ) : null}
+              </>
+              : <>
+                <Text style={s.meta}>切片预估不是实测用量。请核对当时的料盘，逐项确认。
+                  {selected.status === '失败或取消' ? '本次打印中断，请填写实际用量，未用料填 0。' : '预填值按整克取整，可修改。'}
+                </Text>
+                {selected.materials.map((part, index) => (
+                  <MaterialRow key={selected.id + ':' + index} {...{ index, task: selected, log, spools, busy, run, persist, onSave, onCheck }} />
+                ))}
+              </>}
+          </>}
+        </ScrollView>
+      </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -301,13 +312,30 @@ function MaterialRow({ index, task, log, spools, busy, paused, run, persist, onS
       </> : <>
         <Button label={name + (spool ? '　' + (spool.netWeight ?? '—') + ' g' : '')}
           disabled={disabled || !!saved} onPress={() => choose(!choosing)} />
-        {choosing && spools.map(item => (
-          <Pressable key={item.id} accessibilityRole="button" style={s.option} disabled={disabled}
-            onPress={() => { setId(item.id); choose(false); }}>
-            <View style={[s.dot, { backgroundColor: spoolColor(item) }]} />
-            <Text style={[s.meta, s.grow]}>{spoolName(item)} · {item.filamentType} · #{item.id}</Text>
-            <Text style={s.green}>{item.netWeight ?? '—'} g</Text>
-          </Pressable>
+        {choosing && printSpoolGroups(spools, task.printer).map(([title, items]) => (
+          <View key={title}>
+            <View style={s.groupHeader}>
+              <Text style={s.green}>{title}</Text>
+              <Text style={s.meta}>{items.length} 盘</Text>
+            </View>
+            {items.map(item => (
+              <Pressable key={item.id} accessibilityRole="button" disabled={disabled}
+                aria-selected={item.id === id}
+                style={({ pressed }) => [s.option, (pressed || item.id === id) && s.highlight]}
+                onPress={() => { setId(item.id); choose(false); }}>
+                <View style={[s.dot, { backgroundColor: spoolColor(item) }]} />
+                <View style={s.grow}>
+                  <Text style={s.optionName}>{[spoolName(item), item.filamentType, '#' + item.id].filter(Boolean).join(' · ')}</Text>
+                  {isAmsSpool(item) && <Text style={s.meta}>
+                    {item.amsId === undefined
+                      ? [item.deviceName, 'AMS', (item.slotId! + 1) + ' 号位'].filter(Boolean).join(' · ')
+                      : spoolLocation(item)}
+                  </Text>}
+                </View>
+                <Text style={s.green}>{item.netWeight ?? '—'} g</Text>
+              </Pressable>
+            ))}
+          </View>
         ))}
         {choosing && !spools.length && <Text style={s.warn}>暂无可选料盘，请先刷新耗材库。</Text>}
         <View style={s.row}>
@@ -331,17 +359,22 @@ function MaterialRow({ index, task, log, spools, busy, paused, run, persist, onS
 }
 
 const s = StyleSheet.create({
-  overlay: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.overlay, paddingHorizontal: 10 },
-  panel: { maxHeight: '100%', width: '100%', maxWidth: 580, backgroundColor: colors.background, borderRadius: 18, overflow: 'hidden' },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, backgroundColor: colors.surface },
-  content: { padding: 16, gap: 12 },
+  page: { flex: 1, alignSelf: 'center', width: '100%', maxWidth: 960, paddingHorizontal: 20 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 24, paddingBottom: 16 },
+  content: { paddingVertical: 8, paddingBottom: 40, gap: 12 },
+  empty: { alignItems: 'center', gap: 12, paddingVertical: 44 },
+  groupHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingVertical: 6, paddingHorizontal: 10, borderRadius: radii.small, backgroundColor: colors.mint },
+  optionName: { ...type.label, color: colors.ink },
+  highlight: { backgroundColor: colors.control },
   card: { backgroundColor: colors.surface, borderRadius: radii.input, padding: 14, gap: 10, borderWidth: 1, borderColor: colors.line },
   stack: { gap: 6, flexShrink: 1, flexGrow: 1 },
   row: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  option: { flexDirection: 'row', gap: 8, alignItems: 'center', minHeight: 44, borderBottomWidth: 1, borderColor: colors.line },
+  option: { flexDirection: 'row', gap: 8, alignItems: 'center', minHeight: 48, paddingVertical: 9, paddingHorizontal: 8, borderBottomWidth: 1, borderColor: colors.line },
   wrap: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
   grow: { flex: 1 },
-  title: { ...type.title, color: colors.ink },
+  hidden: { display: 'none' },
+  title: { ...type.display, fontFamily: 'Inter_700Bold', color: colors.ink },
   heading: { color: colors.ink, fontSize: 16, fontWeight: '600' },
   meta: { color: colors.muted, fontSize: 13, lineHeight: 20 },
   green: { color: colors.primary, ...type.label },
