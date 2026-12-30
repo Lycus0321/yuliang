@@ -28,7 +28,7 @@
 整盘总重 - 空盘皮重 - 其他重量 = 耗材剩余净重
 ```
 
-项目使用一套 Expo 代码同时输出 PWA、Android，并保留 iOS 原生构建能力。Web/PWA 通过 Cloudflare Workers 代理拓竹 API；Android/iOS 直接连接拓竹 API。
+项目使用一套 Expo 代码同时输出 PWA、Android，并保留 iOS 原生构建能力。Web/PWA 通过 Cloudflare Workers 代理拓竹 API；Android/iOS 的耗材库、称重和打印任务读取直接连接拓竹 API，打印扣减记录与云端偏好同步使用 Worker。
 
 > [!NOTE]
 > **当前仅支持 Bambu Lab（拓竹）账号和云端耗材体系。**
@@ -38,7 +38,7 @@
 > [!IMPORTANT]
 > **只有自行部署 Web/PWA 时才需要自己的 Cloudflare 账号。**
 >
-> 如果只使用 Android APK，不需要 Cloudflare 账号、Worker、自定义域名或 `SESSION_SECRET`。APK 会直接连接拓竹 API。
+> 只使用 Android APK 的耗材库、称重和打印任务读取时，不需要自己的 Cloudflare 账号或 Worker。打印扣减记录共享与云端偏好同步使用项目 Worker；自部署时需配置 `EXPO_PUBLIC_SYNC_BASE`。
 
 > 本项目不是 Bambu Lab 官方产品，使用的是社区维护的非公开接口。接口变化可能导致部分功能失效。
 
@@ -58,9 +58,10 @@
 ### 打印记录
 
 - 「打印记录 → 获取打印记录」手动读取拓竹云端任务。成功任务按材料预填切片预估克数；失败或取消的任务须手填实际用量，0 g 选「仅记录」。不自动获取、匹配料盘或扣库存。
+- 可开启「隐藏失败或取消」，只显示其他状态的打印任务；开关保存在本机。
 - 核对耗材时，已装入 AMS 的料盘置顶，显示打印机和槽位。其他料盘按耗材库的材料类型分组。
 - 逐项选择料盘、核对剩余克数并确认后才改库存。修正只处理差额，撤销返还已扣重量。写入中断后先刷新余量核对，不会自动重试。已经重新称重或在其他端处理过的任务，请选「仅记录」或「忽略」。
-- Web 记账状态按地区、登录账号和任务编号保存在 Worker 的 Durable Object 中（材料明细标识、料盘编号、克数和处理状态）；原生端只保存在本机，清除应用数据会丢失。**Web 与 App 以及不同原生设备之间不共享防重复记录。**
+- Web 与 Android/iOS 的记账状态按地区、登录账号和任务编号保存在 Worker 的 Durable Object 中（材料明细标识、料盘编号、克数和处理状态）。原生端首次读取会把本机旧记录迁移到云端，之后与 Web 共享，避免跨端重复扣减；若同一任务在两端已有不同记录，会要求用户选择保留本机或云端，不会自动覆盖。
 - 新扣减只列出有可用余量的料盘。云端材料变化后，按原材料和原料盘核对；清空原记录后再处理新明细。若原料盘已移除，只有确认未写入时才能解除待核对。
 
 <p align="center">
@@ -152,7 +153,7 @@ node scripts/verify-widget-ui.mjs
 - 适配安全区域和 Android 软键盘。
 - 弹层正文可滚动，底部操作区固定。
 - Android 返回键优先关闭下拉框和弹层。
-- 本地偏好使用 AsyncStorage；原生端凭据使用 SecureStore。
+- 本地偏好使用 AsyncStorage；原生端拓竹凭据与 Worker 同步令牌使用 SecureStore。
 
 ### 应用内更新公告
 
@@ -164,6 +165,7 @@ node scripts/verify-widget-ui.mjs
 ### 数据导入导出
 
 - 通过 JSON 输入框手动导出和导入本地偏好。料盘记忆仅导出当前账号的料盘编号及设置，不导出账号邮箱。
+- Web/PWA 与 Android/iOS 登录后可在「设置 → 数据管理 → 云端同步」手动上传或拉取偏好。上传会用当前设备配置覆盖云端，拉取会用云端配置覆盖当前设备；两者都需要确认，不会自动同步。`forceRfidEdit` 只保存在本机，不上传也不覆盖。
 - 在「设置 → 数据管理」确认恢复旧版无账号的料盘偏好，仅绑定当前耗材库中匹配且尚无记忆的料盘。
 - 支持合并导入和完整替换。
 - 合并时按 ID 和内容去重。
@@ -202,7 +204,7 @@ Web 端会话由 Worker 管理；Android/iOS 令牌保存在系统安全存储�
 
 Android 7.0 及以上可用，无需部署 Cloudflare。请从最新 Release 的 Assets 下载 `yuliang-android.apk` 和 `yuliang-android.apk.sha256`。
 
-同包名、同签名且版本号不回退时可覆盖安装。**从旧调试签名迁移到正式签名时无法直接覆盖**，先导出偏好、另行记录已处理的打印任务再卸载旧版。卸载会清除本机打印记账记录，偏好 JSON 无法恢复它们。
+同包名、同签名且版本号不回退时可覆盖安装。**从旧调试签名迁移到正式签名时无法直接覆盖**，先导出偏好、另行记录已处理的打印任务再卸载旧版。卸载会清除尚未同步的本机记录；已同步到 Worker 的打印扣减记录和云端偏好会在重新登录后恢复，偏好 JSON 本身不包含打印记录。
 
 安装前在下载目录核对 SHA-256，结果应与校验文件首列一致（不区分大小写）。旧版校验文件中的 `artifacts/` 是构建目录，手动比较时只看首列。
 
@@ -266,7 +268,7 @@ Expo Web 运行在 `8081` 端口时，前端会把 `/api/*` 请求直接发往 `
 
 ## 自部署到 Cloudflare
 
-Web/PWA 的登录、会话、API 代理和打印记账依赖 Cloudflare Worker；页面本身可以由自建服务器或 Workers Static Assets 托管。Android/iOS 原生端直接连接拓竹 API，不依赖 Worker。
+Web/PWA 的登录、会话、API 代理和打印记账依赖 Cloudflare Worker；页面本身可以由自建服务器或 Workers Static Assets 托管。Android/iOS 的拓竹数据读取直接连接拓竹 API，打印扣减记录与云端偏好同步使用 Worker。
 
 ### 方式一：当前线上配置（自建静态服务器 + Worker API）
 
@@ -413,9 +415,9 @@ npx wrangler tail --config worker/wrangler.jsonc
 
 独立部署方式下，先重新执行 `npm run build:web`，再执行 `npm run worker:deploy`；当前站点方式下，还需要把新的 `dist/web` 同步到自建服务器。只运行 `worker:deploy` 不会重新生成 Web 静态文件。
 
-**是否需要配置 `EXPO_PUBLIC_API_BASE`**
+**是否需要配置 `EXPO_PUBLIC_SYNC_BASE`**
 
-正式部署不需要。Web/PWA 使用当前域名下的同源 `/api/*`；Android/iOS 直接连接拓竹 API。
+官方构建不需要，原生端默认连接 `https://yuliang.lykkk.fun`。自部署 Web/Worker 后，如 Android/iOS 要使用共享打印记录或云端偏好，请在构建原生端时把 `EXPO_PUBLIC_SYNC_BASE` 设置为自己的 Worker 地址。Web/PWA 始终使用当前域名下的同源 `/api/*`。
 
 ## Android APK
 
@@ -455,10 +457,12 @@ npm run worker:typecheck
 node scripts/verify-weight-concurrency.mjs
 node scripts/verify-preferences.mjs
 node scripts/verify-print-tasks.mjs
+node scripts/verify-native-sync.mjs
 node scripts/verify-widget.mjs
 npx expo-doctor
 npm run build:web
 node scripts/verify-update-notice.mjs
+node scripts/verify-cloud-preferences.mjs
 npm run export:android
 ```
 
@@ -531,10 +535,11 @@ yuliang/
 - Web 端拓竹访问令牌由 Worker 使用 AES-GCM 加密后写入 HttpOnly Cookie，不暴露给页面 JavaScript。
 - Web 端 `localStorage` 不保存拓竹访问令牌；其中的会话记录仅包含地区、邮箱和演示标记等元数据。
 - Android/iOS 令牌保存在系统安全存储中。
-- 项目不建立自建业务数据库；Web 打印记账状态使用 Cloudflare Durable Object（SQLite）保存。
+- 项目不建立自建业务数据库；Web 与 Android/iOS 的打印扣减状态、云端偏好使用 Cloudflare Durable Object（SQLite）保存。
 - 项目不读取或接管打印机本地 MQTT。
 - JSON 导出的本地偏好不包含账号凭据。
 - 公告检查直接访问 GitHub 公开接口，不发送拓竹凭据、耗材或打印记录。公告缓存与已读版本保存在本地，无需系统通知权限。
+- Web 与 Android/iOS 的打印扣减记录、云端偏好保存在按地区与账号隔离的 Durable Object。原生端首次使用同步时会把拓竹令牌通过 HTTPS 发给 Worker 验证，换取 30 天有效的 Worker 同步令牌并存入 SecureStore；Worker 不保存或记录拓竹令牌。
 - 请只使用自己的 Bambu 账号，并自行评估非官方接口的使用风险。
 
 ## 已知限制

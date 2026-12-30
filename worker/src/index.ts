@@ -1,4 +1,7 @@
-import { changeLog, nextPrintCursor, printTasks, type LogChange, type PrintLog } from "../../src/printTasks";
+import {
+  changeLog, nextPrintCursor, normalizePrintLog, printTasks,
+  type LogChange, type PrintLog,
+} from "../../src/printTasks";
 
 type Region = "china" | "global";
 
@@ -89,6 +92,68 @@ async function sessionKey(secret: string) {
     "encrypt",
     "decrypt",
   ]);
+}
+
+type SyncIdentity = { region: Region; email: string };
+const NATIVE_SYNC_PREFIX = "yus.";
+const NATIVE_SYNC_TTL = 30 * 24 * 60 * 60 * 1000;
+
+async function nativeSyncKey(secret: string) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode("yuliang-native-sync-v1:" + secret),
+  );
+  return crypto.subtle.importKey(
+    "raw", digest, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"],
+  );
+}
+
+async function issueNativeSyncToken(identity: SyncIdentity, secret: string) {
+  const expiresAt = Date.now() + NATIVE_SYNC_TTL;
+  const payload = bytesToBase64Url(new TextEncoder().encode(JSON.stringify({
+    v: 1,
+    region: identity.region,
+    email: normalizedEmail(identity.email),
+    exp: expiresAt,
+  })));
+  const key = await nativeSyncKey(secret);
+  const signature = await crypto.subtle.sign(
+    "HMAC", key, new TextEncoder().encode(payload),
+  );
+  return {
+    token: NATIVE_SYNC_PREFIX + payload + "." + bytesToBase64Url(new Uint8Array(signature)),
+    expiresAt,
+  };
+}
+
+async function verifyNativeSyncToken(value: string, secret: string): Promise<SyncIdentity | null> {
+  if (!value.startsWith(NATIVE_SYNC_PREFIX)) return null;
+  const parts = value.slice(NATIVE_SYNC_PREFIX.length).split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  try {
+    const key = await nativeSyncKey(secret);
+    const valid = await crypto.subtle.verify(
+      "HMAC", key, base64UrlToBytes(parts[1]), new TextEncoder().encode(parts[0]),
+    );
+    if (!valid) return null;
+    const data = JSON.parse(
+      new TextDecoder().decode(base64UrlToBytes(parts[0])),
+    ) as Record<string, unknown>;
+    const email = normalizedEmail(data.email);
+    if (data.v !== 1 || !isRegion(data.region) || !email ||
+        typeof data.exp !== "number" || !Number.isFinite(data.exp) || data.exp <= Date.now()) {
+      return null;
+    }
+    return { region: data.region, email };
+  } catch {
+    return null;
+  }
+}
+
+async function nativeSyncIdentity(request: Request, env: Env): Promise<SyncIdentity | null> {
+  const authorization = request.headers.get("Authorization") || "";
+  if (!authorization.startsWith("Bearer ")) return null;
+  return verifyNativeSyncToken(authorization.slice(7).trim(), env.SESSION_SECRET);
 }
 
 async function encryptSession(session: SessionData, secret: string) {
@@ -193,6 +258,28 @@ async function bambuRequest(
     }
   }
   return { response, data };
+}
+
+async function verifyBambuProfile(region: Region, token: string) {
+  try {
+    const { response, data } = await bambuRequest(
+      region, "/v1/user-service/my/profile", {}, token,
+    );
+    if (response.status === 401 || response.status === 403) {
+      return { error: "拓竹登录已过期，请重新登录。", status: 401 };
+    }
+    if (!response.ok || !data) {
+      return { error: "无法验证拓竹账号，请稍后重试。", status: 502 };
+    }
+    const nested = data.data && typeof data.data === "object" && !Array.isArray(data.data)
+      ? data.data as Record<string, unknown>
+      : data;
+    const email = normalizedEmail(nested.email ?? data.email);
+    if (!email) return { error: "无法识别拓竹账号邮箱。", status: 502 };
+    return { email };
+  } catch {
+    return { error: "无法连接拓竹账号服务，请稍后重试。", status: 502 };
+  }
 }
 
 async function loginBambu(
@@ -382,6 +469,50 @@ export class SpoolWrites {
     const input = await readJson(request);
     if (!input) return json(request, { error: "打印记录参数无效。" }, 400);
     const storage = this.state.storage;
+    if ("import" in input) {
+      const rows = input.import;
+      if (!Array.isArray(rows) || rows.length > 128) {
+        return json(request, { error: "导入的打印记录无效。" }, 400);
+      }
+      const parsed: { id: string; log: PrintLog }[] = [];
+      for (const row of rows) {
+        if (!row || typeof row !== "object" || Array.isArray(row)) {
+          return json(request, { error: "导入的打印记录无效。" }, 400);
+        }
+        const raw = row as Record<string, unknown>;
+        const log = normalizePrintLog(raw.log);
+        if (typeof raw.id !== "string" || !/^[1-9]\d{0,29}$/.test(raw.id) || !log) {
+          return json(request, { error: "导入的打印记录无效。" }, 400);
+        }
+        parsed.push({ id: raw.id, log });
+      }
+      const logs: Record<string, PrintLog> = {};
+      const imported: string[] = [];
+      for (const { id, log } of parsed) {
+        const current = await storage.get<PrintLog>(id);
+        if (current) {
+          logs[id] = current;
+        } else {
+          await storage.put(id, log);
+          logs[id] = log;
+          imported.push(id);
+        }
+      }
+      return json(request, { logs, imported });
+    }
+    if ("replace" in input) {
+      const raw = input.replace;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        return json(request, { error: "打印记录参数无效。" }, 400);
+      }
+      const replacement = raw as Record<string, unknown>;
+      const log = normalizePrintLog(replacement.log);
+      if (typeof replacement.id !== "string" || !/^[1-9]\d{0,29}$/.test(replacement.id) || !log) {
+        return json(request, { error: "打印记录参数无效。" }, 400);
+      }
+      await storage.put(replacement.id, log);
+      return json(request, { log });
+    }
     if ("ids" in input) {
       const ids = input.ids;
       if (!Array.isArray(ids) || ids.length > 128 ||
@@ -408,9 +539,35 @@ export class SpoolWrites {
 
   private tail: Promise<void> = Promise.resolve();
 
+  private async preferences(request: Request) {
+    const key = "preferences:v1";
+    const storage = this.state.storage;
+    if (request.method === "GET") {
+      const saved = await storage.get<Record<string, unknown>>(key);
+      return json(request, saved ?? { revision: 0, updatedAt: null, preferences: null });
+    }
+    if (request.method !== "PUT") return json(request, { error: "请求方式无效。" }, 405);
+    const input = await readJson(request);
+    const raw = input?.preferences;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw) ||
+        (raw as Record<string, unknown>).schemaVersion !== 1) {
+      return json(request, { error: "偏好配置无效。" }, 400);
+    }
+    const preferences = { ...(raw as Record<string, unknown>), forceRfidEdit: false };
+    if (JSON.stringify(preferences).length > 64 * 1024) {
+      return json(request, { error: "偏好配置过大。" }, 413);
+    }
+    const current = await storage.get<Record<string, unknown>>(key);
+    const revision = current && Number.isSafeInteger(current.revision) ? (current.revision as number) + 1 : 1;
+    const record = { revision, updatedAt: Date.now(), preferences };
+    await storage.put(key, record);
+    return json(request, record);
+  }
+
   fetch(request: Request): Promise<Response> {
     const operation = this.tail.then(async () => {
       if (request.url === "https://spool.internal/prints") return this.journal(request);
+      if (request.url === "https://spool.internal/preferences") return this.preferences(request);
       const { session, body } = await request.json<{ session: SessionData; body: Record<string, unknown> }>();
       const expected = request.headers.get("X-Yuliang-Weight");
       if (expected === null) return json(request, { error: "请更新页面后再保存重量。" }, 428);
@@ -566,6 +723,32 @@ async function handleApi(request: Request, env: Env) {
   }
   if (path === "/api/health") return json(request, { ok: true });
 
+  if (path === "/api/sync/token") {
+    if (request.method !== "POST") return json(request, { error: "请求方式无效。" }, 405);
+    if (await isAuthRateLimited(request, env)) {
+      return json(request, { error: "验证过于频繁，请稍后再试。" }, 429, { "Retry-After": "60" });
+    }
+    const region = request.headers.get("X-Yuliang-Region");
+    const authorization = request.headers.get("Authorization") || "";
+    const token = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+    if (!isRegion(region) || !token || token.startsWith(NATIVE_SYNC_PREFIX) ||
+        token.length > 4096 || /\s/.test(token)) {
+      return json(request, { error: "同步验证参数无效。" }, 400);
+    }
+    const verified = await verifyBambuProfile(region, token);
+    if ("error" in verified) return json(request, { error: verified.error }, verified.status);
+    const issued = await issueNativeSyncToken(
+      { region, email: verified.email },
+      env.SESSION_SECRET,
+    );
+    return json(request, {
+      token: issued.token,
+      expiresAt: issued.expiresAt,
+      email: verified.email,
+      region,
+    });
+  }
+
   if (path === "/api/auth/login" && request.method === "POST") {
     if (await isAuthRateLimited(request, env)) {
       return json(
@@ -657,6 +840,86 @@ async function handleApi(request: Request, env: Env) {
     });
   }
 
+  const nativeIdentity = session ? null : await nativeSyncIdentity(request, env);
+  const syncIdentity = session?.email?.trim()
+    ? { region: session.region, email: session.email.trim() }
+    : nativeIdentity;
+  if (path === "/api/preferences/cloud") {
+    if (!syncIdentity) return json(request, { error: "登录已过期，请重新登录。" }, 401);
+    if (request.method !== "GET" && request.method !== "PUT") {
+      return json(request, { error: "请求方式无效。" }, 405);
+    }
+    const store = env.SPOOL_WRITES.getByName(
+      "preferences:" + syncIdentity.region + ":" + syncIdentity.email.trim().toLowerCase(),
+    );
+    let response: Response;
+    if (request.method === "PUT") {
+      const length = Number(request.headers.get("Content-Length") || 0);
+      if (Number.isFinite(length) && length > 70 * 1024) {
+        return json(request, { error: "偏好配置过大。" }, 413);
+      }
+      const body = await readJson(request);
+      const preferences = body?.preferences;
+      if (!preferences || typeof preferences !== "object" || Array.isArray(preferences) ||
+          (preferences as Record<string, unknown>).schemaVersion !== 1) {
+        return json(request, { error: "偏好配置无效。" }, 400);
+      }
+      response = await store.fetch("https://spool.internal/preferences", {
+        method: "PUT",
+        body: JSON.stringify({ preferences }),
+      });
+    } else {
+      response = await store.fetch("https://spool.internal/preferences");
+    }
+    if (!response.ok) {
+      const failed = await response.json<{ error?: string }>().catch((): { error?: string } => ({}));
+      return json(request, { error: failed.error || "云端偏好操作失败。" }, response.status);
+    }
+    const record = await response.json<Record<string, unknown>>();
+    return json(request, { ...record, email: syncIdentity.email, region: syncIdentity.region });
+  }
+  if (path === "/api/print-logs" || path === "/api/print-logs/import" ||
+      path === "/api/print-logs/resolve") {
+    if (!syncIdentity) return json(request, { error: "登录已过期，请重新登录。" }, 401);
+    const journal = env.SPOOL_WRITES.getByName(
+      "prints:" + syncIdentity.region + ":" + syncIdentity.email.trim().toLowerCase(),
+    );
+    const send = (body: unknown) => journal.fetch("https://spool.internal/prints", {
+      method: "POST", body: JSON.stringify(body),
+    });
+    if (path === "/api/print-logs/resolve") {
+      if (request.method !== "PUT") return json(request, { error: "请求方式无效。" }, 405);
+      const body = await readJson(request);
+      if (!body || typeof body.id !== "string" || !body.log ||
+          typeof body.log !== "object" || Array.isArray(body.log)) {
+        return json(request, { error: "打印记录参数无效。" }, 400);
+      }
+      return send({ replace: { id: body.id, log: body.log } });
+    }
+    if (path === "/api/print-logs/import") {
+      if (request.method !== "POST") return json(request, { error: "请求方式无效。" }, 405);
+      const body = await readJson(request);
+      if (!body || !Array.isArray(body.logs)) {
+        return json(request, { error: "导入的打印记录无效。" }, 400);
+      }
+      return send({ import: body.logs });
+    }
+    if (request.method === "POST") {
+      const body = await readJson(request);
+      if (!body || !("ids" in body) || "import" in body) {
+        return json(request, { error: "打印记录参数无效。" }, 400);
+      }
+      return send(body);
+    }
+    if (request.method === "PUT") {
+      const body = await readJson(request);
+      if (!body || "ids" in body || "import" in body) {
+        return json(request, { error: "打印记录参数无效。" }, 400);
+      }
+      return send(body);
+    }
+    return json(request, { error: "请求方式无效。" }, 405);
+  }
   if (!session) return json(request, { error: "登录已过期，请重新登录。" }, 401);
   if (path === "/api/print-tasks" || path === "/api/print-tasks/log") {
     if (!session.email?.trim()) return json(request, { error: "请重新登录。" }, 401);

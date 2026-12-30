@@ -222,6 +222,25 @@ export function normalizePreferences(value: unknown): AppPreferences {
   };
 }
 
+export function syncablePreferences(preferences: AppPreferences, owner: string): AppPreferences {
+  return {
+    ...exportPreferences(preferences, owner),
+    forceRfidEdit: false,
+  };
+}
+
+export function restoreCloudPreferences(value: unknown, local: AppPreferences, owner: string): AppPreferences {
+  const remote = normalizePreferences(value);
+  const legacyIds = Object.keys(remote.spoolWeights)
+    .filter(key => /^\d+$/.test(key))
+    .map(Number)
+    .filter(Number.isSafeInteger);
+  return {
+    ...bindSpoolWeights(remote, owner, legacyIds),
+    forceRfidEdit: local.forceRfidEdit,
+  };
+}
+
 function normalizePresets(
   value: unknown,
   aliases: Map<string, string>,

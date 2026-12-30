@@ -164,6 +164,71 @@ function validGrams(n: number) {
   return Number.isInteger(n) && n >= 0 && n <= 10000;
 }
 
+function isGrams(value: unknown): value is number {
+  return typeof value === 'number' && validGrams(value);
+}
+
+export function normalizePrintLog(value: unknown): PrintLog | undefined {
+  const raw = object(value);
+  if (!Number.isSafeInteger(raw.revision) || (raw.revision as number) < 0 ||
+      typeof raw.signature !== 'string' || !raw.signature || raw.signature.length > 8192 ||
+      !raw.entries || typeof raw.entries !== 'object' || Array.isArray(raw.entries)) {
+    return;
+  }
+  try {
+    const rows: unknown = JSON.parse(raw.signature);
+    if (!Array.isArray(rows) || !rows.length) return;
+  } catch {
+    return;
+  }
+  const entries: Record<number, Entry | undefined> = {};
+  for (const [key, value] of Object.entries(raw.entries as Record<string, unknown>)) {
+    if (!/^(0|[1-9]\d*)$/.test(key)) return;
+    const index = Number(key);
+    if (!Number.isSafeInteger(index) || index < 0 || index >= 128) return;
+    const entry = object(value);
+    if (entry.kind === 'ignore') {
+      entries[index] = { kind: 'ignore' };
+    } else if (entry.kind === 'note' && isGrams(entry.grams)) {
+      entries[index] = { kind: 'note', grams: entry.grams };
+    } else if (entry.kind === 'saved' && isGrams(entry.grams) &&
+        Number.isSafeInteger(entry.spoolId) && (entry.spoolId as number) > 0 &&
+        isGrams(entry.after)) {
+      entries[index] = {
+        kind: 'saved',
+        grams: entry.grams,
+        spoolId: entry.spoolId as number,
+        after: entry.after,
+      };
+    } else {
+      return;
+    }
+  }
+  let pending: PrintLog['pending'];
+  if (raw.pending !== undefined) {
+    const plan = object(raw.pending);
+    if (!Number.isSafeInteger(plan.index) || (plan.index as number) < 0 || (plan.index as number) >= 128 ||
+        !Number.isSafeInteger(plan.spoolId) || (plan.spoolId as number) <= 0 ||
+        !isGrams(plan.before) || !isGrams(plan.grams) ||
+        typeof plan.since !== 'number' || !Number.isFinite(plan.since) || plan.since < 0) {
+      return;
+    }
+    pending = {
+      index: plan.index as number,
+      spoolId: plan.spoolId as number,
+      before: plan.before,
+      grams: plan.grams,
+      since: plan.since,
+    };
+  }
+  return {
+    revision: raw.revision as number,
+    signature: raw.signature,
+    entries,
+    ...(pending ? { pending } : {}),
+  };
+}
+
 export function targetWeight(old: Entry | undefined, plan: WritePlan) {
   const { spoolId, before, grams } = plan;
   if (old && (old.kind !== 'saved' || old.spoolId !== spoolId)) throw new Error('请先撤销原记录。');

@@ -1,6 +1,17 @@
-import { nextPrintCursor, printTasks, type PrintLog, type PrintLogs, type PrintTask, type LogChange } from './printTasks';
+import {
+  nextPrintCursor, normalizePrintLog, printTasks,
+  type PrintLog, type PrintLogs, type PrintTask, type LogChange,
+} from './printTasks';
+import type { AppPreferences } from './preferences';
 import { Platform } from 'react-native';
 import type { CatalogEntry, LoginResult, Region, Session, Spool, SpoolUpdate } from './types';
+import {
+  clearNativeSyncCredential,
+  readNativeSyncCredential,
+  saveNativeSyncCredential,
+  workerSyncBase,
+  type NativeSyncCredential,
+} from './workerSync';
 
 export class BambuApiError extends Error {
   status?: number;
@@ -107,6 +118,99 @@ async function workerRequest(
   if (!response.ok) {
     throw new BambuApiError(
       typeof data.error === 'string' ? data.error : `请求失败（${response.status}）。`,
+      response.status,
+    );
+  }
+  return data;
+}
+
+async function exchangeNativeSyncCredential(session: Session): Promise<NativeSyncCredential> {
+  const token = requireToken(session);
+  let response: Response;
+  try {
+    response = await fetchWithTimeout(`${workerSyncBase()}/api/sync/token`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+        'X-Yuliang-Region': session.region,
+      },
+    });
+  } catch (error) {
+    if (error instanceof BambuApiError) throw error;
+    throw new BambuApiError('无法连接云端同步服务，请检查网络后重试。');
+  }
+  const data = await parseJsonResponse(response);
+  if (response.status === 401 || response.status === 403) {
+    throw new BambuApiError(
+      typeof data.error === 'string' ? data.error : '拓竹登录已过期，请重新登录。',
+      401,
+    );
+  }
+  if (!response.ok) {
+    throw new BambuApiError(
+      typeof data.error === 'string' ? data.error : `云端同步验证失败（${response.status}）。`,
+      response.status,
+    );
+  }
+  const credential: NativeSyncCredential = {
+    token: typeof data.token === 'string' ? data.token : '',
+    expiresAt: typeof data.expiresAt === 'number' ? data.expiresAt : 0,
+    email: normalizedEmail(data.email),
+    region: data.region === 'global' || data.region === 'china' ? data.region : session.region,
+  };
+  if (!credential.token.startsWith('yus.') ||
+      !Number.isFinite(credential.expiresAt) || credential.expiresAt <= Date.now() ||
+      credential.email !== normalizedEmail(session.email) ||
+      credential.region !== session.region) {
+    throw new BambuApiError('云端同步凭证无效，请重新登录。', 401);
+  }
+  await saveNativeSyncCredential(session, credential);
+  return credential;
+}
+
+async function nativeWorkerRequest(
+  session: Session,
+  path: string,
+  options: { method?: string; body?: Record<string, unknown> } = {},
+): Promise<Record<string, unknown>> {
+  if (!directMode || session.demo) {
+    throw new BambuApiError('原生云端同步不可用。');
+  }
+  let credential = await readNativeSyncCredential(session);
+  if (!credential) credential = await exchangeNativeSyncCredential(session);
+  const send = async (current: NativeSyncCredential) => {
+    try {
+      return await fetchWithTimeout(`${workerSyncBase()}${path}`, {
+        method: options.method ?? 'GET',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${current.token}`,
+        },
+        body: options.body ? JSON.stringify(options.body) : undefined,
+      });
+    } catch (error) {
+      if (error instanceof BambuApiError) throw error;
+      throw new BambuApiError('无法连接云端同步服务，请检查网络后重试。');
+    }
+  };
+  let response = await send(credential);
+  if (response.status === 401) {
+    await clearNativeSyncCredential();
+    credential = await exchangeNativeSyncCredential(session);
+    response = await send(credential);
+  }
+  const data = await parseJsonResponse(response);
+  if (response.status === 401) {
+    throw new BambuApiError(
+      typeof data.error === 'string' ? data.error : '拓竹登录已过期，请重新登录。',
+      401,
+    );
+  }
+  if (!response.ok) {
+    throw new BambuApiError(
+      typeof data.error === 'string' ? data.error : `云端同步失败（${response.status}）。`,
       response.status,
     );
   }
@@ -502,6 +606,108 @@ export async function writeWebPrintLog(session: Session, change: LogChange) {
   const log = asRecord(data.log);
   if (!log || log.revision !== change.revision + 1) throw new Error('记录未确认，请重新获取。');
   return log as unknown as PrintLog;
+}
+
+export async function fetchNativePrintLogs(session: Session, ids: string[]): Promise<PrintLogs> {
+  if (!directMode) throw new BambuApiError('原生云端打印记录不可用。');
+  const data = await nativeWorkerRequest(session, '/api/print-logs', {
+    method: 'POST',
+    body: { ids },
+  });
+  const logs = asRecord(data.logs);
+  if (!logs) throw new BambuApiError('云端打印记录格式无效。');
+  return logs as PrintLogs;
+}
+
+export async function importNativePrintLogs(
+  session: Session,
+  logs: { id: string; log: PrintLog }[],
+): Promise<{ logs: PrintLogs; imported: string[] }> {
+  if (!directMode) throw new BambuApiError('原生云端打印记录不可用。');
+  const data = await nativeWorkerRequest(session, '/api/print-logs/import', {
+    method: 'POST',
+    body: { logs },
+  });
+  const importedLogs = asRecord(data.logs);
+  if (!importedLogs || !Array.isArray(data.imported) ||
+      !data.imported.every(id => typeof id === 'string')) {
+    throw new BambuApiError('云端打印记录导入结果无效。');
+  }
+  return { logs: importedLogs as PrintLogs, imported: data.imported as string[] };
+}
+
+export async function writeNativePrintLog(session: Session, change: LogChange): Promise<PrintLog> {
+  if (!directMode) throw new BambuApiError('原生云端打印记录不可用。');
+  const data = await nativeWorkerRequest(session, '/api/print-logs', {
+    method: 'PUT',
+    body: change as unknown as Record<string, unknown>,
+  });
+  const log = asRecord(data.log);
+  if (!log || log.revision !== change.revision + 1) {
+    throw new BambuApiError('云端打印记录未确认，请重新获取。');
+  }
+  return log as unknown as PrintLog;
+}
+
+export async function replaceNativePrintLog(
+  session: Session,
+  id: string,
+  log: PrintLog,
+): Promise<PrintLog> {
+  if (!directMode) throw new BambuApiError('原生云端打印记录不可用。');
+  const data = await nativeWorkerRequest(session, '/api/print-logs/resolve', {
+    method: 'PUT',
+    body: { id, log },
+  });
+  const saved = normalizePrintLog(data.log);
+  if (!saved) throw new BambuApiError('云端打印记录未确认，请重新获取。');
+  return saved;
+}
+
+export type CloudPreferenceSnapshot = {
+  revision: number;
+  updatedAt: number | null;
+  preferences: AppPreferences | null;
+};
+
+function parseCloudPreferences(session: Session, data: Record<string, unknown>): CloudPreferenceSnapshot {
+  const revision = data.revision;
+  const updatedAt = data.updatedAt;
+  const preferences = data.preferences;
+  if (normalizedEmail(data.email) !== normalizedEmail(session.email) ||
+      data.region !== session.region ||
+      !Number.isSafeInteger(revision) || (revision as number) < 0 ||
+      (updatedAt !== null && (typeof updatedAt !== 'number' || !Number.isFinite(updatedAt) || updatedAt < 0)) ||
+      (preferences !== null && !asRecord(preferences))) {
+    throw new BambuApiError('无法确认云端偏好归属，请重新登录。');
+  }
+  return {
+    revision: revision as number,
+    updatedAt: updatedAt as number | null,
+    preferences: preferences as AppPreferences | null,
+  };
+}
+
+export async function fetchCloudPreferences(session: Session): Promise<CloudPreferenceSnapshot> {
+  if (!session.email?.trim()) throw new BambuApiError('请重新登录以确认云端偏好归属。', 401);
+  return parseCloudPreferences(session, directMode
+    ? await nativeWorkerRequest(session, '/api/preferences/cloud')
+    : await workerRequest('/api/preferences/cloud'));
+}
+
+export async function uploadCloudPreferences(
+  session: Session,
+  preferences: AppPreferences,
+): Promise<CloudPreferenceSnapshot> {
+  if (!session.email?.trim()) throw new BambuApiError('请重新登录以确认云端偏好归属。', 401);
+  const options = {
+    method: 'PUT',
+    body: { preferences: preferences as unknown as Record<string, unknown> },
+  };
+  const data = directMode
+    ? await nativeWorkerRequest(session, '/api/preferences/cloud', options)
+    : await workerRequest('/api/preferences/cloud', options);
+  return parseCloudPreferences(session, data);
 }
 
 export async function getSpools(session: Session): Promise<Spool[]> {

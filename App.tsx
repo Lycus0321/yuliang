@@ -21,9 +21,11 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import {
   BambuApiError,
   deleteSpool,
+  fetchCloudPreferences,
   getCatalog,
   getSpools,
   logout as logoutSession,
+  uploadCloudPreferences,
   updateSpool,
 } from './src/api';
 import { AppNav, type AppView } from './src/components/AppNav';
@@ -44,9 +46,11 @@ import {
   loadPreferences,
   mergePreferences,
   normalizePreferences,
+  restoreCloudPreferences,
   savePreferences,
   spoolWeightPreferenceKey,
   subscribePreferences,
+  syncablePreferences,
   type AppPreferences,
 } from './src/preferences';
 import { CatalogView } from './src/screens/CatalogView';
@@ -373,6 +377,35 @@ function AppContent() {
     });
   };
 
+  const handleUploadPreferences = async () => {
+    if (!session || session.demo) {
+      throw new Error('请先登录后再同步云端偏好。');
+    }
+    try {
+      const latest = await loadPreferences();
+      await uploadCloudPreferences(session, syncablePreferences(latest, sessionOwner(session)));
+    } catch (err) {
+      await recoverIfUnauthorized(err);
+      throw err;
+    }
+  };
+
+  const handlePullPreferences = async () => {
+    if (!session || session.demo) {
+      throw new Error('请先登录后再同步云端偏好。');
+    }
+    try {
+      const snapshot = await fetchCloudPreferences(session);
+      if (!snapshot.preferences) return false;
+      const local = await loadPreferences();
+      await replacePreferences(restoreCloudPreferences(snapshot.preferences, local, sessionOwner(session)));
+      return true;
+    } catch (err) {
+      await recoverIfUnauthorized(err);
+      throw err;
+    }
+  };
+
   const persistSpoolWeightPreference = async (
     spoolId: number,
     tarePresetId: string,
@@ -627,6 +660,8 @@ function AppContent() {
             onImportPreferences={handleImportPreferences}
             onLogout={handleLogout}
             onPreferencesChange={handlePreferencesChange}
+            onPullPreferences={handlePullPreferences}
+            onUploadPreferences={handleUploadPreferences}
             preferences={preferences}
             presets={presets}
           />

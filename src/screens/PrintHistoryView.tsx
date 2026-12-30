@@ -1,13 +1,17 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ChevronRight, History } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView,
-  StyleSheet, Text, TextInput, View,
+  StyleSheet, Switch, Text, TextInput, View,
 } from 'react-native';
 import { printSpoolGroups } from '../spoolGroups';
 import { confirmAction } from '../confirm';
 import { parseGrams } from '../consumption';
-import { readPrintHistory, writePrintLog } from '../printHistory';
+import {
+  readPrintHistory, resolvePrintLogConflict, writePrintLog,
+  type PrintLogConflict,
+} from '../printHistory';
 import {
   applyPrintWeight, canLog, hasMaterialConflict, initialGrams, logLabel, recordedTask, signature, targetWeight,
   type LogAction, type LogChange, type PrintLog, type PrintLogs, type PrintTask,
@@ -16,6 +20,8 @@ import { setAppBusy } from '../pwa';
 import { colors, radii, type } from '../theme';
 import type { Session, Spool } from '../types';
 import { isAmsSpool, spoolColor, spoolLocation, spoolName } from '../widgets/model';
+
+const HIDE_FAILED_KEY = 'yuliang-print-hide-failed-v1';
 
 type Props = {
   session: Session;
@@ -87,16 +93,37 @@ export function PrintHistoryView({
   const [logs, setLogs] = useState<PrintLogs>({});
   const [cursor, setCursor] = useState<string>();
   const [error, setError] = useState('');
+  const [hideFailed, setHideFailed] = useState(false);
+  const [conflicts, setConflicts] = useState<PrintLogConflict[]>([]);
   const lock = useRef(false);
   const log = selected && logs[selected.id];
   const conflict = selected && hasMaterialConflict(selected, log);
   const original = conflict && log ? recordedTask(selected, log) : undefined;
+  const conflictIds = new Set(conflicts.map(item => item.taskId));
+  const hiddenCount = hideFailed
+    ? tasks?.filter(task => !conflictIds.has(task.id) && task.status === '失败或取消').length ?? 0
+    : 0;
+  const visibleTasks = tasks?.filter(task =>
+    !conflictIds.has(task.id) && (!hideFailed || task.status !== '失败或取消'));
 
   useEffect(() => {
     if (!active) return;
     setAppBusy('print-history', true);
     return () => setAppBusy('print-history', false);
   }, [active]);
+
+  useEffect(() => {
+    let mounted = true;
+    void AsyncStorage.getItem(HIDE_FAILED_KEY).then(value => {
+      if (mounted) setHideFailed(value === '1');
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
+
+  function changeHideFailed(value: boolean) {
+    setHideFailed(value);
+    void AsyncStorage.setItem(HIDE_FAILED_KEY, value ? '1' : '0').catch(() => {});
+  }
 
   async function run(operation: () => Promise<unknown>) {
     if (lock.current) return;
@@ -128,6 +155,17 @@ export function PrintHistoryView({
       setTasks([...previous, ...added]);
       setCursor(page.next !== after ? page.next : undefined);
       setLogs(old => after ? { ...old, ...page.logs } : page.logs);
+      setConflicts(old => after
+        ? [...old, ...page.conflicts.filter(item => !old.some(current => current.taskId === item.taskId))]
+        : page.conflicts);
+    });
+  }
+
+  function resolveConflict(item: PrintLogConflict, choice: 'local' | 'cloud') {
+    void run(async () => {
+      const resolved = await resolvePrintLogConflict(session, item, choice);
+      setLogs(old => ({ ...old, [item.taskId]: resolved }));
+      setConflicts(old => old.filter(current => current.taskId !== item.taskId));
     });
   }
 
@@ -155,17 +193,49 @@ export function PrintHistoryView({
         {error ? <Text accessibilityLiveRegion="polite" style={s.error}>{error}</Text> : null}
         <ScrollView key={selected?.id ?? 'list'} keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
           {!selected ? <>
+            <View style={s.filterBar}>
+              <Text style={[s.filterLabel, s.grow]}>隐藏失败或取消</Text>
+              <Switch
+                accessibilityLabel="隐藏失败或取消"
+                onValueChange={changeHideFailed}
+                thumbColor={colors.white}
+                trackColor={{ false: colors.controlStrong, true: colors.primary }}
+                value={hideFailed}
+              />
+            </View>
             {!tasks && <View style={s.empty}>
               <History color={colors.primary} size={36} strokeWidth={1.6} />
               <Text style={s.heading}>{session.demo ? '查看演示任务' : '查看拓竹云端任务'}</Text>
               <Text style={s.meta}>点击「获取打印记录」加载任务，查看不会扣减库存。</Text>
             </View>}
             {!session.demo && <Text style={s.warn}>
-              {Platform.OS === 'web' ? '网页端共享记账记录，App 单独保存。' : '记账记录仅保存在本机。'}
-              请勿在不同端重复扣减。
+              Web 与 App 共用当前账号的记账记录，请勿在其他端重复扣减。
             </Text>}
             {tasks?.length === 0 && <Text style={s.meta}>暂无打印记录。</Text>}
-            {tasks?.map(task => (
+            {hiddenCount > 0 && !visibleTasks?.length && <Text style={s.meta}>
+              已隐藏 {hiddenCount} 条失败或取消的任务。
+            </Text>}
+            {conflicts.map(item => {
+              const task = tasks?.find(candidate => candidate.id === item.taskId);
+              if (!task) return null;
+              return (
+                <View key={'conflict:' + item.taskId} style={[s.card, s.conflictCard]}>
+                  <View style={s.row}>
+                    <Text style={[s.heading, s.grow]}>{task.name}</Text>
+                    <Text style={s.badge}>记录冲突</Text>
+                  </View>
+                  <Text style={s.warn}>本机与云端扣减记录不一致，请选择保留哪一份。</Text>
+                  <Text style={s.meta}>
+                    本机：{logLabel(task, item.local)}　云端：{logLabel(task, item.cloud)}
+                  </Text>
+                  <View style={s.wrap}>
+                    <Button label="使用本机记录" disabled={busy} onPress={() => resolveConflict(item, 'local')} />
+                    <Button label="使用云端记录" disabled={busy} onPress={() => resolveConflict(item, 'cloud')} />
+                  </View>
+                </View>
+              );
+            })}
+            {visibleTasks?.map(task => (
               <Pressable key={task.id} accessibilityRole="button" disabled={busy}
                 onPress={() => { setError(''); select(task); }}
                 style={({ pressed }) => [s.card, s.row, pressed && s.dim]}>
@@ -379,12 +449,15 @@ const s = StyleSheet.create({
   page: { flex: 1, alignSelf: 'center', width: '100%', maxWidth: 960, paddingHorizontal: 20 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 24, paddingBottom: 16 },
   content: { paddingVertical: 8, paddingBottom: 40, gap: 12 },
+  filterBar: { flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingHorizontal: 12, borderRadius: radii.control, backgroundColor: colors.control },
+  filterLabel: { color: colors.ink, fontSize: 14, fontWeight: '600' },
   empty: { alignItems: 'center', gap: 12, paddingVertical: 44 },
   groupHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingVertical: 6, paddingHorizontal: 10, borderRadius: radii.small, backgroundColor: colors.mint },
   optionName: { ...type.label, color: colors.ink },
   highlight: { backgroundColor: colors.control },
   card: { backgroundColor: colors.surface, borderRadius: radii.input, padding: 14, gap: 10, borderWidth: 1, borderColor: colors.line },
+  conflictCard: { borderColor: colors.orange },
   stack: { gap: 6, flexShrink: 1, flexGrow: 1 },
   row: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   option: { flexDirection: 'row', gap: 8, alignItems: 'center', minHeight: 48, paddingVertical: 9, paddingHorizontal: 8, borderBottomWidth: 1, borderColor: colors.line },

@@ -1,6 +1,8 @@
 import {
   Bell,
   CloudCheck,
+  CloudDownload,
+  CloudUpload,
   Database,
   Download,
   FileUp,
@@ -14,6 +16,7 @@ import {
 } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   NativeModules,
   Platform,
   Pressable,
@@ -61,6 +64,8 @@ type Props = {
     content: string,
   ) => Promise<boolean>;
   onPreferencesChange: (preferences: AppPreferences) => void;
+  onPullPreferences: () => Promise<boolean>;
+  onUploadPreferences: () => Promise<void>;
   onLogout: () => void;
   onShowUpdates: () => void;
 };
@@ -75,6 +80,8 @@ export function SettingsView({
   onForceRfidEditChange,
   onImportPreferences,
   onPreferencesChange,
+  onPullPreferences,
+  onUploadPreferences,
   presets,
   onLogout,
   onShowUpdates,
@@ -89,6 +96,8 @@ export function SettingsView({
     useState<PreferencesTransferMode | null>(null);
   const [transferValue, setTransferValue] = useState('');
   const [transferError, setTransferError] = useState('');
+  const [cloudBusy, setCloudBusy] = useState<'upload' | 'pull' | null>(null);
+  const [cloudError, setCloudError] = useState('');
 
   const showNotice = (message: string) => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
@@ -140,6 +149,46 @@ export function SettingsView({
       showNotice(mode === 'merge' ? '偏好已合并导入' : '偏好已完整替换');
     } catch (err) {
       setTransferError(err instanceof Error ? err.message : 'JSON 导入失败');
+    }
+  };
+
+  const uploadToCloud = async () => {
+    if (cloudBusy) return;
+    if (!await confirmAction({
+      title: '上传本地偏好到云端？',
+      message: '将用当前设备的自定义品牌、型号、颜色、皮重预设和显示设置覆盖云端配置。RFID 强制修改设置不会上传。',
+      confirmLabel: '确认上传',
+      destructive: true,
+    })) return;
+    setCloudBusy('upload');
+    setCloudError('');
+    try {
+      await onUploadPreferences();
+      showNotice('偏好已上传到云端');
+    } catch (err) {
+      setCloudError(err instanceof Error ? err.message : '上传云端失败，请稍后重试。');
+    } finally {
+      setCloudBusy(null);
+    }
+  };
+
+  const pullFromCloud = async () => {
+    if (cloudBusy) return;
+    if (!await confirmAction({
+      title: '从云端拉取偏好？',
+      message: '将用云端配置覆盖当前设备的自定义品牌、型号、颜色、皮重预设和显示设置。本机 RFID 强制修改设置保持不变。',
+      confirmLabel: '确认拉取',
+      destructive: true,
+    })) return;
+    setCloudBusy('pull');
+    setCloudError('');
+    try {
+      const found = await onPullPreferences();
+      showNotice(found ? '已从云端拉取偏好' : '云端暂无偏好配置');
+    } catch (err) {
+      setCloudError(err instanceof Error ? err.message : '拉取云端偏好失败，请稍后重试。');
+    } finally {
+      setCloudBusy(null);
     }
   };
 
@@ -340,8 +389,37 @@ export function SettingsView({
               <>
                 <PanelHeading
                   title="数据管理"
-                  description="通过 JSON 输入框手动迁移本机偏好数据"
+                  description="手动同步云端偏好，或通过 JSON 导入导出"
                 />
+                {!session.demo && (
+                  <SettingsBlock title="云端同步">
+                    <View style={[styles.dataGrid, compact && styles.dataGridCompact]}>
+                      <DataAction
+                        disabled={cloudBusy !== null}
+                        icon={cloudBusy === 'upload'
+                          ? <ActivityIndicator color={colors.primary} size="small" />
+                          : <CloudUpload color={colors.primary} size={21} />}
+                        title="上传到云端"
+                        meta="用当前设备偏好覆盖云端配置"
+                        onPress={() => void uploadToCloud()}
+                      />
+                      <DataAction
+                        disabled={cloudBusy !== null}
+                        icon={cloudBusy === 'pull'
+                          ? <ActivityIndicator color={colors.primary} size="small" />
+                          : <CloudDownload color={colors.primary} size={21} />}
+                        title="从云端拉取"
+                        meta="用云端偏好覆盖当前设备配置"
+                        onPress={() => void pullFromCloud()}
+                      />
+                    </View>
+                    {cloudError ? <Text accessibilityLiveRegion="polite" style={styles.cloudError}>{cloudError}</Text> : null}
+                    <InfoBox
+                      tone="primary"
+                      text="仅手动执行，不会自动覆盖。Web 与客户端共用当前账号的云端偏好；RFID 强制修改开关保持本机设置。"
+                    />
+                  </SettingsBlock>
+                )}
                 <SettingsBlock title="偏好数据">
                   <View style={[styles.dataGrid, compact && styles.dataGridCompact]}>
                     <DataAction
@@ -655,22 +733,28 @@ function DataAction({
   title,
   meta,
   onPress,
+  disabled,
 }: {
   icon: React.ReactNode;
   title: string;
   meta: string;
   onPress: () => void;
+  disabled?: boolean;
 }) {
   const [hovered, setHovered] = useState(false);
   return (
     <Pressable
       accessibilityLabel={title}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
       onPress={onPress}
       style={({ pressed }) => [
         styles.dataAction,
         hovered && styles.dataActionHover,
+        disabled && styles.dataActionDisabled,
         pressed && styles.pressed,
       ]}
     >
@@ -1103,6 +1187,16 @@ const styles = StyleSheet.create({
   dataActionHover: {
     backgroundColor: colors.mint,
     borderColor: colors.primary,
+  },
+  dataActionDisabled: {
+    opacity: 0.55,
+  },
+  cloudError: {
+    color: colors.danger,
+    fontFamily: 'Inter_400Regular',
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: 10,
   },
   pressed: {
     opacity: 0.62,

@@ -1,6 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import type { Session } from './types';
+import { clearNativeSyncCredential } from './workerSync';
 
 const SESSION_KEY = 'bambu-session-v1';
 
@@ -33,7 +34,8 @@ export async function writeSession(session: Session): Promise<void> {
 export async function clearSession(): Promise<void> {
   if (Platform.OS === 'web') {
     webStorage()?.removeItem(SESSION_KEY);
-    return;
+  } else {
+    await SecureStore.deleteItemAsync(SESSION_KEY);
   }
-  await SecureStore.deleteItemAsync(SESSION_KEY);
+  await clearNativeSyncCredential();
 }

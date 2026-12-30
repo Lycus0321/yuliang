@@ -138,7 +138,10 @@ assert.deepEqual(plain((await loadPreferences()).spoolWeights), {});
 assert.equal(mainPagePreferences, lastNotified);
 console.log('PREFERENCES_CONCURRENT_SAVES: PASS');
 
-const { bindSpoolWeights, exportPreferences, replacePreferences, spoolWeightPreferenceKey } = module.exports;
+const {
+  bindSpoolWeights, exportPreferences, replacePreferences, restoreCloudPreferences,
+  spoolWeightPreferenceKey, syncablePreferences,
+} = module.exports;
 const owner = 'owner@example.com';
 const scoped = spoolWeightPreferenceKey(owner, 101);
 const other = spoolWeightPreferenceKey('other@example.com', 101);
@@ -151,6 +154,31 @@ assert.ok(restored.spoolWeights['102'] && restored.spoolWeights[other]);
 const backup = exportPreferences(restored, owner);
 assert.equal(JSON.stringify(backup).includes('@example.com'), false);
 assert.deepEqual(plain(backup.spoolWeights), { 101: weightMemory });
+const cloudSource = normalizePreferences({
+  forceRfidEdit: true,
+  customBrands: ['本地品牌'],
+  spoolWeights: {
+    101: weightMemory,
+    [scoped]: weightMemory,
+    [other]: weightMemory,
+  },
+});
+const cloudUpload = syncablePreferences(cloudSource, owner);
+assert.equal(cloudUpload.forceRfidEdit, false);
+assert.deepEqual(plain(cloudUpload.customBrands), ['本地品牌']);
+assert.deepEqual(plain(cloudUpload.spoolWeights), { 101: weightMemory });
+assert.equal(JSON.stringify(cloudUpload).includes('@example.com'), false);
+const cloudPulled = restoreCloudPreferences({
+  ...cloudUpload,
+  customBrands: ['云端品牌'],
+  forceRfidEdit: false,
+}, cloudSource, owner);
+assert.equal(cloudPulled.forceRfidEdit, true);
+assert.deepEqual(plain(cloudPulled.customBrands), ['云端品牌']);
+assert.deepEqual(plain(cloudPulled.spoolWeights), { [scoped]: weightMemory });
+const invalidCloud = restoreCloudPreferences(null, cloudSource, owner);
+assert.equal(invalidCloud.forceRfidEdit, true);
+assert.deepEqual(plain(invalidCloud.customBrands), []);
 await savePreferences(restored);
 const [storageKey] = memory.keys();
 const original = memory.get(storageKey);
