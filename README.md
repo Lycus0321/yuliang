@@ -7,7 +7,7 @@
 [![Android](https://img.shields.io/badge/Android-下载%20APK-3DDC84?logo=android&logoColor=white)](https://github.com/Lycus0321/yuliang/releases/latest)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Web%20Only-F38020?logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
 
-**源码版本：`1.1.21`　Android：`versionCode 33`（已发布版本以 [Latest Release](https://github.com/Lycus0321/yuliang/releases/latest) 为准）**
+**源码版本：`1.1.22`　Android：`versionCode 34`（已发布版本以 [Latest Release](https://github.com/Lycus0321/yuliang/releases/latest) 为准）**
 
 <p align="center">
   <img src="./docs/screenshots/library.png" width="300" alt="耗材库">
@@ -434,7 +434,7 @@ npx wrangler tail --config worker/wrangler.jsonc
 gh workflow run android-apk.yml --ref master
 ```
 
-工作流使用构建提交创建 `v<version>` 标签（例如 `v1.1.21`），已有标签不覆盖。Latest Release 包含 APK 和按文件名生成的 SHA-256 校验文件。更新说明来自 `docs/releases/v<version>.md`，可通过 `release_notes` 补充；两者均缺省时使用最近一次提交标题。
+工作流使用构建提交创建 `v<version>` 标签（例如 `v1.1.22`），已有标签不覆盖。Latest Release 包含 APK 和按文件名生成的 SHA-256 校验文件。更新说明来自 `docs/releases/v<version>.md`，可通过 `release_notes` 补充；两者均缺省时使用最近一次提交标题。
 
 本地验证 Android Bundle：
 
