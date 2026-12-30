@@ -1,4 +1,5 @@
 import {
+  Bell,
   Box,
   CloudCheck,
   CloudOff,
@@ -24,6 +25,7 @@ type Props = {
   syncStatus: SyncStatus;
   onChangeView: (view: AppView) => void;
   onLogout: () => void;
+  onShowUpdates?: () => void;
 };
 
 const items = [
@@ -33,7 +35,7 @@ const items = [
   { id: 'settings' as const, label: '偏好设置', icon: SlidersHorizontal },
 ];
 
-export function AppNav({ view, desktop, disabled, session, syncStatus, onChangeView, onLogout }: Props) {
+export function AppNav({ view, desktop, disabled, session, syncStatus, onChangeView, onLogout, onShowUpdates }: Props) {
   return (
     <GlassPanel style={desktop ? styles.desktopShell : styles.mobileShell}>
       <View style={[styles.inner, desktop ? styles.desktopInner : styles.mobileInner]}>
@@ -87,6 +89,15 @@ export function AppNav({ view, desktop, disabled, session, syncStatus, onChangeV
 
         {desktop ? (
           <View style={styles.account}>
+            <Pressable
+              accessibilityLabel="通知"
+              accessibilityRole="button"
+              disabled={disabled}
+              onPress={onShowUpdates}
+              style={({ pressed }) => [styles.notice, pressed && styles.pressed]}
+            >
+              <Bell color={colors.ink} size={19} strokeWidth={1.7} />
+            </Pressable>
             {syncStatus.state === 'error' ? (
               <CloudOff color={colors.danger} size={17} strokeWidth={1.7} />
             ) : syncStatus.state === 'syncing' ? (
@@ -227,6 +238,10 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_400Regular',
     fontSize: 13,
     marginTop: 1,
+  },
+  notice: {
+    alignItems: 'center', justifyContent: 'center', width: 44, height: 44,
+    backgroundColor: colors.control, borderRadius: radii.control, marginRight: 6,
   },
   logout: {
     alignItems: 'center',

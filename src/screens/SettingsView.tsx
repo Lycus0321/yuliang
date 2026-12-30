@@ -1,4 +1,5 @@
 import {
+  Bell,
   CloudCheck,
   Database,
   Download,
@@ -61,6 +62,7 @@ type Props = {
   ) => Promise<boolean>;
   onPreferencesChange: (preferences: AppPreferences) => void;
   onLogout: () => void;
+  onShowUpdates: () => void;
 };
 
 export function SettingsView({
@@ -75,6 +77,7 @@ export function SettingsView({
   onPreferencesChange,
   presets,
   onLogout,
+  onShowUpdates,
 }: Props) {
   const { width } = useWindowDimensions();
   const compact = width < 760;
@@ -192,7 +195,10 @@ export function SettingsView({
         <View style={styles.pageHead}>
           <View style={styles.pageHeadCopy}>
             <Text style={styles.breadcrumb}>耗材管理</Text>
-            <Text style={styles.title}>设置</Text>
+            <View style={styles.titleRow}>
+              <Text style={styles.title}>设置</Text>
+              <SecondaryButton icon={<Bell size={16} color={colors.primary} />} label="更新公告" onPress={onShowUpdates} />
+            </View>
             <Text style={styles.subtitle}>
               管理本地耗材目录、称重克重、安全策略与跨设备偏好数据
             </Text>
@@ -709,6 +715,12 @@ const styles = StyleSheet.create({
     color: colors.muted,
     fontFamily: 'Inter_400Regular',
     fontSize: 13,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
   },
   title: {
     ...type.display,

@@ -27,6 +27,7 @@ import {
   updateSpool,
 } from './src/api';
 import { AppNav, type AppView } from './src/components/AppNav';
+import { UpdateNotice } from './src/components/UpdateNotice';
 import { PrintHistoryView } from './src/screens/PrintHistoryView';
 import type { PrintTask } from './src/printTasks';
 import { SpoolEditorModal } from './src/components/SpoolEditorModal';
@@ -113,6 +114,8 @@ function AppContent() {
     defaultLibraryViewState,
   );
   const [printBusy, setPrintBusy] = useState(false);
+  const [showUpdates, setShowUpdates] = useState(false);
+  const openUpdates = () => setShowUpdates(true);
   const [selectedPrint, selectPrint] = useState<PrintTask>();
   const [selectedSpool, setSelectedSpool] = useState<Spool | null>(null);
   const [editorTab, setEditorTab] = useState<SpoolEditorTab>('basic');
@@ -183,6 +186,7 @@ function AppContent() {
     await clearSession();
     selectPrint(undefined);
     setPrintBusy(false);
+    setShowUpdates(false);
     setSession(null);
     setSpools([]);
     setCatalog([]);
@@ -575,6 +579,7 @@ function AppContent() {
         <View style={[styles.navArea, { paddingTop: Math.max(16, insets.top) }]}>
           <AppNav
             desktop
+            onShowUpdates={openUpdates}
             disabled={printBusy}
             onChangeView={setView}
             onLogout={handleLogout}
@@ -591,6 +596,8 @@ function AppContent() {
         ) : null}
         {view === 'library' ? (
           <LibraryView
+            canNotify={!showUpdates && !selectedSpool && !selectedPrint && !printBusy}
+            onShowUpdates={desktop ? undefined : openUpdates}
             error={error}
             loading={loading}
             onOpenSpool={handleOpenSpool}
@@ -610,6 +617,7 @@ function AppContent() {
           />
         ) : view === 'settings' ? (
           <SettingsView
+            onShowUpdates={openUpdates}
             spoolIds={spools.map((item) => item.id)}
             catalog={catalog}
             forceRfidEdit={forceRfidEdit}
@@ -664,6 +672,7 @@ function AppContent() {
       ) : null}
 
     </View>
+      {showUpdates && <UpdateNotice onClose={() => setShowUpdates(false)} />}
       <SpoolEditorModal
         catalog={catalog}
         forceRfidEdit={forceRfidEdit}

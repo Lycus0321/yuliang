@@ -154,6 +154,13 @@ node scripts/verify-widget-ui.mjs
 - Android 返回键优先关闭下拉框和弹层。
 - 本地偏好使用 AsyncStorage；原生端凭据使用 SecureStore。
 
+### 应用内更新公告
+
+- 进入耗材库或在耗材库返回前台时检查最新正式版，成功后 6 小时内复用缓存。编辑、搜索或同步时暂不弹窗。关闭后，同一设备或浏览器不再自动提示该版本。
+- 点击桌面端顶部导航栏或移动端耗材库右上角的铃铛，按版本从新到旧查看更新记录，长公告支持展开全文。「偏好设置 → 更新公告」也可打开同一列表。
+- 先显示本地记录，再从 GitHub 最近 100 条 Release 中同步正式版的「本次更新」段落及前置警告。获取过的记录按版本保留，断网也可查看。Android 有新版安装包时可手动下载，网页端无需安装 APK。
+- 早期版本共用发布标签，`src/releaseArchive.json` 根据历史提交和发布说明补录版本摘要。发布新版本时请使用 `v主版本.次版本.修订号` 标签。修改同一版本的说明不会重复提醒。
+
 ### 数据导入导出
 
 - 通过 JSON 输入框手动导出和导入本地偏好。料盘记忆仅导出当前账号的料盘编号及设置，不导出账号邮箱。
@@ -451,6 +458,7 @@ node scripts/verify-print-tasks.mjs
 node scripts/verify-widget.mjs
 npx expo-doctor
 npm run build:web
+node scripts/verify-update-notice.mjs
 npm run export:android
 ```
 
@@ -526,6 +534,7 @@ yuliang/
 - 项目不建立自建业务数据库；Web 打印记账状态使用 Cloudflare Durable Object（SQLite）保存。
 - 项目不读取或接管打印机本地 MQTT。
 - JSON 导出的本地偏好不包含账号凭据。
+- 公告检查直接访问 GitHub 公开接口，不发送拓竹凭据、耗材或打印记录。公告缓存与已读版本保存在本地，无需系统通知权限。
 - 请只使用自己的 Bambu 账号，并自行评估非官方接口的使用风险。
 
 ## 已知限制

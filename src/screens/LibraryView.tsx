@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Bell,
   Check,
   ChevronDown,
   Layers3,
@@ -9,7 +10,7 @@ import {
   Search,
   SlidersHorizontal,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -23,6 +24,7 @@ import {
   View,
 } from 'react-native';
 import { groupByMaterial, materialGroup, materialOrder } from '../spoolGroups';
+import { UpdateNotice } from '../components/UpdateNotice';
 import { SpoolCard } from '../components/SpoolCard';
 import { colors, radii, type } from '../theme';
 import type { Spool, SpoolEditorTab, SyncStatus } from '../types';
@@ -57,6 +59,8 @@ const sortOptions: { id: SortMode; label: string }[] = [
 ];
 
 type Props = {
+  canNotify: boolean;
+  onShowUpdates?: () => void;
   state: LibraryViewState;
   spools: Spool[];
   loading: boolean;
@@ -69,6 +73,8 @@ type Props = {
 };
 
 export function LibraryView({
+  canNotify,
+  onShowUpdates,
   state,
   spools,
   loading,
@@ -84,7 +90,12 @@ export function LibraryView({
   const columns = contentWidth >= 1000 ? 3 : contentWidth >= 680 ? 2 : 1;
   const compact = contentWidth < 680;
   const { collapsedGroups, filter, material, query, sort, viewMode } = state;
+  const [searching, setSearching] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
+  // Switching layouts unmounts the focused input without always firing onBlur.
+  const searchRef = useCallback((input: unknown) => {
+    if (input === null) setSearching(false);
+  }, []);
   const syncing = loading || refreshing;
   const updateState = (patch: Partial<LibraryViewState>) => {
     onStateChange({ ...state, ...patch });
@@ -155,6 +166,25 @@ export function LibraryView({
   const lowCount = activeSpools.filter((spool) => (spool.netWeight || 0) <= 250).length;
   const materials = new Set(activeSpools.map(materialGroup)).size;
   const sortLabel = sortOptions.find((option) => option.id === sort)?.label || '排序';
+  const searchField = (
+    <View style={[styles.search, compact && styles.searchMobile]}>
+      <Search color={colors.muted} size={17} strokeWidth={1.7} />
+      <TextInput
+        ref={searchRef}
+        onFocus={() => setSearching(true)}
+        onBlur={() => setSearching(false)}
+        accessibilityLabel="搜索耗材"
+        onChangeText={(query) => updateState({ query })}
+        placeholder="搜索品牌、类型或颜色"
+        placeholderTextColor={colors.muted}
+        returnKeyType="search"
+        selectionColor={colors.primary}
+        style={styles.searchInput}
+        underlineColorAndroid="transparent"
+        value={query}
+      />
+    </View>
+  );
 
   return (
     <ScrollView
@@ -177,23 +207,18 @@ export function LibraryView({
             <Text style={styles.title}>耗材库</Text>
           </View>
           <View style={styles.headingActions}>
-            {!compact ? (
-              <View style={styles.search}>
-                <Search color={colors.muted} size={17} strokeWidth={1.7} />
-                <TextInput
-                  accessibilityLabel="搜索耗材"
-                  onChangeText={(query) => updateState({ query })}
-                  placeholder="搜索品牌、类型或颜色"
-                  placeholderTextColor={colors.muted}
-                  returnKeyType="search"
-                  selectionColor={colors.primary}
-                  style={styles.searchInput}
-                  underlineColorAndroid="transparent"
-                  value={query}
-                />
-              </View>
-            ) : null}
-            <Pressable
+            {!compact && searchField}
+            {onShowUpdates && (
+              <Pressable
+                accessibilityLabel="通知"
+                accessibilityRole="button"
+                onPress={onShowUpdates}
+                style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
+              >
+                <Bell color={colors.ink} size={19} strokeWidth={1.7} />
+              </Pressable>
+            )}
+            {width >= 380 && <Pressable
               accessibilityLabel="刷新耗材库"
               accessibilityRole="button"
               aria-busy={syncing}
@@ -202,7 +227,7 @@ export function LibraryView({
               style={({ pressed }) => [styles.iconButton, syncing && styles.disabled, pressed && styles.pressed]}
             >
               <RefreshCw color={colors.ink} size={18} strokeWidth={1.7} />
-            </Pressable>
+            </Pressable>}
             <Pressable
               accessibilityLabel="同步云端"
               accessibilityRole="button"
@@ -232,22 +257,7 @@ export function LibraryView({
           {syncStatus.label}
         </Text>
 
-        {compact ? (
-          <View style={[styles.search, styles.searchMobile]}>
-            <Search color={colors.muted} size={17} strokeWidth={1.7} />
-            <TextInput
-              accessibilityLabel="搜索耗材"
-              onChangeText={(query) => updateState({ query })}
-              placeholder="搜索品牌、类型或颜色"
-              placeholderTextColor={colors.muted}
-              returnKeyType="search"
-              selectionColor={colors.primary}
-              style={styles.searchInput}
-              underlineColorAndroid="transparent"
-              value={query}
-            />
-          </View>
-        ) : null}
+        {compact && searchField}
 
         {error ? (
           <View accessibilityLiveRegion="polite" style={styles.errorBanner}>
@@ -460,6 +470,7 @@ export function LibraryView({
           </View>
         )}
       </View>
+      {canNotify && !sortOpen && !searching && !query.trim() && !syncing && <UpdateNotice />}
       <SortModal
         onClose={() => setSortOpen(false)}
         onSelect={(value) => {
