@@ -44,9 +44,13 @@ const { printTasks, initialGrams, applyPrintWeight, changeLog, normalizePrintLog
 const bambuProfileFetch = async (input, init = {}) => {
   const url = String(input);
   const authorization = new Headers(init.headers).get('Authorization');
-  if (url === 'https://api.bambulab.cn/v1/user-service/my/profile' &&
-      authorization === 'Bearer bambu-access-token') {
-    return Response.json({ code: 0, data: { email: 'Cloud@Example.com' } });
+  if (url === 'https://api.bambulab.cn/v1/design-user-service/my/preference' &&
+      (authorization === 'Bearer bambu-access-token' || authorization === 'Bearer test-token')) {
+    return Response.json({ uid: 123456 });
+  }
+  if (url === 'https://api.bambulab.cn/v1/design-user-service/my/preference' &&
+      authorization === 'Bearer unmapped-token') {
+    return Response.json({ uid: 987654 });
   }
   return Response.json({ error: 'unauthorized' }, { status: 401 });
 };
@@ -297,6 +301,16 @@ assert.equal((await workerModule.default.fetch(new Request(
   'https://yuliang.test/api/preferences/cloud',
   { headers: { Authorization: 'Bearer yus.invalid.signature' } },
 ), workerEnv)).status, 401);
+assert.equal((await workerModule.default.fetch(new Request(
+  'https://yuliang.test/api/sync/token',
+  {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer unmapped-token',
+      'X-Yuliang-Region': 'china',
+    },
+  },
+), workerEnv)).status, 409);
 assert.equal(normalizePrintLog(note).entries[0].grams, 0);
 assert.equal(normalizePrintLog({ ...note, revision: -1 }), undefined);
 assert.equal(normalizePrintLog({ ...note, entries: { 0: { kind: 'saved', grams: 1, spoolId: 0, after: 1 } } }), undefined);

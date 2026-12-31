@@ -260,10 +260,47 @@ async function bambuRequest(
   return { response, data };
 }
 
-async function verifyBambuProfile(region: Region, token: string) {
+function tokenPayload(token: string): Record<string, unknown> | null {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
   try {
+    const value: unknown = JSON.parse(
+      new TextDecoder().decode(base64UrlToBytes(parts[1])),
+    );
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? value as Record<string, unknown>
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeUid(value: unknown) {
+  const uid = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : "";
+  return /^\d{1,30}$/.test(uid) ? uid : "";
+}
+
+function uidFromPayload(payload: Record<string, unknown> | null) {
+  if (!payload) return "";
+  const username = typeof payload.username === "string" ? payload.username.trim() : "";
+  return normalizeUid(payload.uid) || normalizeUid(payload.user_id) ||
+    normalizeUid(username.startsWith("u_") ? username.slice(2) : "");
+}
+
+function emailFromPayload(payload: Record<string, unknown> | null) {
+  if (!payload) return "";
+  for (const key of ["email", "account", "mail"]) {
+    const value = typeof payload[key] === "string" ? normalizedEmail(payload[key]) : "";
+    if (value.includes("@")) return value;
+  }
+  return "";
+}
+
+async function authenticatedBambuAccount(region: Region, token: string) {
+  try {
+    const payload = tokenPayload(token);
     const { response, data } = await bambuRequest(
-      region, "/v1/user-service/my/profile", {}, token,
+      region, "/v1/design-user-service/my/preference", {}, token,
     );
     if (response.status === 401 || response.status === 403) {
       return { error: "拓竹登录已过期，请重新登录。", status: 401 };
@@ -271,15 +308,40 @@ async function verifyBambuProfile(region: Region, token: string) {
     if (!response.ok || !data) {
       return { error: "无法验证拓竹账号，请稍后重试。", status: 502 };
     }
-    const nested = data.data && typeof data.data === "object" && !Array.isArray(data.data)
-      ? data.data as Record<string, unknown>
-      : data;
-    const email = normalizedEmail(nested.email ?? data.email);
-    if (!email) return { error: "无法识别拓竹账号邮箱。", status: 502 };
-    return { email };
+    const uid = normalizeUid(data.uid) || uidFromPayload(payload);
+    if (!uid) return { error: "无法识别拓竹账号标识。", status: 502 };
+    return { uid, email: emailFromPayload(payload) };
   } catch {
     return { error: "无法连接拓竹账号服务，请稍后重试。", status: 502 };
   }
+}
+
+function identityObject(env: Env, region: Region, uid: string) {
+  return env.SPOOL_WRITES.getByName("identity:" + region + ":" + uid);
+}
+
+async function rememberWebIdentity(session: SessionData, env: Env) {
+  const email = normalizedEmail(session.email);
+  if (!email) return;
+  let uid = uidFromPayload(tokenPayload(session.token));
+  if (!uid) {
+    const account = await authenticatedBambuAccount(session.region, session.token);
+    if ("error" in account) return;
+    uid = account.uid;
+  }
+  await identityObject(env, session.region, uid).fetch("https://spool.internal/identity", {
+    method: "PUT",
+    body: JSON.stringify({ email }),
+  });
+}
+
+async function mappedAccountEmail(env: Env, region: Region, uid: string) {
+  const response = await identityObject(env, region, uid).fetch("https://spool.internal/identity");
+  if (!response.ok) return "";
+  const data = await response.json<{ email?: unknown }>().catch(
+    (): { email?: unknown } => ({}),
+  );
+  return normalizedEmail(data.email);
 }
 
 async function loginBambu(
@@ -564,10 +626,28 @@ export class SpoolWrites {
     return json(request, record);
   }
 
+  private async identity(request: Request) {
+    const key = "email";
+    const storage = this.state.storage;
+    if (request.method === "GET") {
+      const saved = await storage.get<{ email?: string }>(key);
+      return json(request, { email: saved?.email ?? null });
+    }
+    if (request.method !== "PUT") return json(request, { error: "请求方式无效。" }, 405);
+    const input = await readJson(request);
+    const email = normalizedEmail(input?.email);
+    if (!email || email.length > 320) {
+      return json(request, { error: "账号映射无效。" }, 400);
+    }
+    await storage.put(key, { email });
+    return json(request, { email });
+  }
+
   fetch(request: Request): Promise<Response> {
     const operation = this.tail.then(async () => {
       if (request.url === "https://spool.internal/prints") return this.journal(request);
       if (request.url === "https://spool.internal/preferences") return this.preferences(request);
+      if (request.url === "https://spool.internal/identity") return this.identity(request);
       const { session, body } = await request.json<{ session: SessionData; body: Record<string, unknown> }>();
       const expected = request.headers.get("X-Yuliang-Weight");
       if (expected === null) return json(request, { error: "请更新页面后再保存重量。" }, 428);
@@ -735,16 +815,26 @@ async function handleApi(request: Request, env: Env) {
         token.length > 4096 || /\s/.test(token)) {
       return json(request, { error: "同步验证参数无效。" }, 400);
     }
-    const verified = await verifyBambuProfile(region, token);
-    if ("error" in verified) return json(request, { error: verified.error }, verified.status);
-    const issued = await issueNativeSyncToken(
-      { region, email: verified.email },
-      env.SESSION_SECRET,
-    );
+    const account = await authenticatedBambuAccount(region, token);
+    if ("error" in account) return json(request, { error: account.error }, account.status);
+    let email = await mappedAccountEmail(env, region, account.uid);
+    if (!email && account.email) {
+      email = account.email;
+      await identityObject(env, region, account.uid).fetch("https://spool.internal/identity", {
+        method: "PUT",
+        body: JSON.stringify({ email }),
+      });
+    }
+    if (!email) {
+      return json(request, {
+        error: "请先打开网页版并刷新一次，完成账号关联后再同步。",
+      }, 409);
+    }
+    const issued = await issueNativeSyncToken({ region, email }, env.SESSION_SECRET);
     return json(request, {
       token: issued.token,
       expiresAt: issued.expiresAt,
-      email: verified.email,
+      email,
       region,
     });
   }
@@ -840,6 +930,10 @@ async function handleApi(request: Request, env: Env) {
     });
   }
 
+  if (session && (path === "/api/spools" || path === "/api/preferences/cloud" ||
+      path === "/api/print-tasks" || path === "/api/print-tasks/log")) {
+    await rememberWebIdentity(session, env).catch(() => {});
+  }
   const nativeIdentity = session ? null : await nativeSyncIdentity(request, env);
   const syncIdentity = session?.email?.trim()
     ? { region: session.region, email: session.email.trim() }
